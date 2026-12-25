@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Island.Core;
+using Island.Interop;
 using Windows.Foundation;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
@@ -472,6 +473,7 @@ internal sealed class MediaService : IMediaService, IDisposable
 
     void Show(MediaSnapshot? snapshot)
     {
+        if (snapshot is null != Current is null || snapshot?.IsPlaying != Current?.IsPlaying) Log.Write("плеер", $"{(snapshot is null ? "нет" : snapshot.IsPlaying ? "играет" : "пауза")}");
         Current = snapshot;
         Changed?.Invoke();
     }

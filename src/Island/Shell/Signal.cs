@@ -20,6 +20,8 @@ static class Signals
     public const string WindowClass = Program.Name + ".Tray";
     public const uint Message = PInvoke.WM_APP + 2;
 
+    public static bool IsIslandRunning => !PInvoke.FindWindow(WindowClass, null).IsNull;
+
     /// <summary>Если остров не запущен, сигнал пропадает: настройки он всё равно прочтёт при запуске.</summary>
     public static void Send(Signal signal)
     {

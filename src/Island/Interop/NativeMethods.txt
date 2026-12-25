@@ -20,6 +20,7 @@ RegisterWindowMessage
 
 // Сообщения
 WM_CLOSE
+WM_ENDSESSION
 WM_ERASEBKGND
 WM_MOUSEACTIVATE
 WM_MOUSEMOVE
@@ -309,6 +310,7 @@ SetLayeredWindowAttributes
 GetWindowLongPtr
 SetWindowLongPtr
 GetDpiForWindow
+GetDpiForSystem
 IsWindow
 SystemParametersInfo
 CUIAutomation

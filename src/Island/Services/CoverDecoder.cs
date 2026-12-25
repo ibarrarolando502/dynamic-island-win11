@@ -47,7 +47,8 @@ internal static class CoverDecoder
         }
     }
 
-    static unsafe byte[] Decode(InMemoryRandomAccessStream file, int size)
+    /// <returns>Квадрат size×size, BGRA с умноженной альфой.</returns>
+    public static unsafe byte[] Decode(InMemoryRandomAccessStream file, int size)
     {
         IStream* stream = null;
         IWICImagingFactory* factory = null;

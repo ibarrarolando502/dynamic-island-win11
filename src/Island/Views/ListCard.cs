@@ -16,7 +16,8 @@ abstract class ListCard<T> : Card where T : class
 {
     /// <param name="Side">Пометка справа: когда это было. Под курсором её место занимает крестик.</param>
     /// <param name="Glyph">Значок, если картинки нет.</param>
-    protected readonly record struct Look(string Title, string Text, string Side, Picture? Icon, string Glyph);
+    /// <param name="Badge">Маленький значок в углу картинки.</param>
+    protected readonly record struct Look(string Title, string Text, string Side, Picture? Icon, string Glyph, Picture? Badge = null);
 
     /// <summary>Что сказать, когда показывать нечего.</summary>
     /// <param name="Button">Чем это исправить; пусто — нечем.</param>
@@ -156,7 +157,7 @@ abstract class ListCard<T> : Card where T : class
         protected override void Paint(T item, bool isHovered)
         {
             var look = _card.Describe(item);
-            _icon.Set(look.Icon, look.Glyph, Palette.Fill);
+            _icon.Set(look.Icon, look.Glyph, Palette.Fill, look.Badge);
             int lines = look.Text.Length == 0 ? 0 : Count(look.Text);
             float top = _corner.Y + (RowHeight - 20 - lines * LineHeight) / 2 - 1, left = _corner.X + TextLeft;
             _title.Place(new(left, top));
@@ -181,12 +182,12 @@ abstract class ListCard<T> : Card where T : class
     }
 }
 
-/// <summary>Уведомления, которые лежат в центре уведомлений Windows, новые сверху. Убранное здесь исчезает и там.</summary>
+/// <summary>История уведомлений, новые сверху: и те, что лежат в центре уведомлений Windows, и уже прочитанные. Убранное здесь исчезает и там.</summary>
 /// <param name="enable">Согласиться, чтобы остров читал уведомления.</param>
 /// <param name="close">Уведомление открыли, и карточка больше не нужна.</param>
 sealed class NotificationsCard(Painter painter, INotificationService notifications, Action enable, Action close) : ListCard<AppNotification>(painter, "Убрать все")
 {
-    protected override IReadOnlyList<AppNotification> Items => notifications.Access == NotificationAccess.Granted ? notifications.Items : [];
+    protected override IReadOnlyList<AppNotification> Items => notifications.Access == NotificationAccess.Granted ? notifications.History : [];
 
     public override void Open(double now)
     {
@@ -199,15 +200,16 @@ sealed class NotificationsCard(Painter painter, INotificationService notificatio
     {
         var (time, today) = (WindowsLook.ToLocal(item.Time), WindowsLook.Now.Date);
         string when = time.Date == today ? WindowsLook.Time(time) : time.Date == today.AddDays(-1) ? "вчера" : WindowsLook.Day(time).ToLowerInvariant();
-        return new(item.Title.Length > 0 ? item.Title : item.App, item.Text, when, item.Icon, Icons.Bell);
+        var (main, badge) = item.Pictures;
+        return new(item.Title.Length > 0 ? item.Title : item.App, item.Text, when, main, Icons.Bell, badge);
     }
 
-    protected override bool IsSame(AppNotification a, AppNotification b) => a.Id == b.Id;
+    protected override bool IsSame(AppNotification a, AppNotification b) => NotificationHistory.IsSame(a, b);
 
     protected override Blank WhenBlank => notifications.Access switch
     {
-        NotificationAccess.Granted => new("Новых уведомлений нет"),
-        NotificationAccess.NeedsSetup => new("Уведомления может показывать остров", "Вместо окошек Windows. Он читает их сам и никуда не отправляет", "Включить"),
+        NotificationAccess.Granted => new("Уведомлений пока нет", "Мессенджер молчит? Включите в нём уведомления Windows"),
+        NotificationAccess.NeedsSetup => new("Уведомления может показывать остров", "Никуда не отправляет, историю хранит зашифрованной", "Включить"),
         NotificationAccess.NeedsPermission => new("Нужно разрешение Windows", "Она спросит, можно ли острову читать уведомления", "Разрешить"),
         _ => new("Windows закрыла острову доступ", "Открыть его можно в параметрах", "Открыть параметры"),
     };

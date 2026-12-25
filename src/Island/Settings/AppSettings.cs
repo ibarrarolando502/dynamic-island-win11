@@ -101,6 +101,20 @@ internal sealed class AppSettings
         set => Write(Key, nameof(TriedUpdate), value);
     }
 
+    /// <summary>Вести подробный журнал, см. <see cref="Interop.Log"/>.</summary>
+    public bool KeepsLog
+    {
+        get => Read(Key, nameof(KeepsLog)) is int value && value != 0;
+        set => Write(Key, nameof(KeepsLog), value ? 1 : null);
+    }
+
+    /// <summary>Что остров сделал с пробным уведомлением, см. <see cref="Services.NotificationCheck"/>; 0 — ещё ничего.</summary>
+    public int CheckAnswer
+    {
+        get => Read(Key, nameof(CheckAnswer)) is int value ? value : 0;
+        set => Write(Key, nameof(CheckAnswer), value != 0 ? value : null);
+    }
+
     /// <summary>Файлы на полке.</summary>
     public string[] Shelf
     {

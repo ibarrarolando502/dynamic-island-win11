@@ -15,31 +15,51 @@ namespace Island.Services;
 /// поэтому согласие спрашивает сам остров, и до него служба ничего не подключает и не читает.
 /// Сигнал системы лишь помечает, что список устарел, и он читается заново: у заменённого уведомления новый номер, а об уходе прежнего отдельно не сообщают.
 /// Чтение идёт в фоне и строго по очереди, состояние меняется только в потоке интерфейса.
+/// Кто пишет и от какого сайта, слушатель не говорит, это узнаёт <see cref="ToastDetails"/>. А прочитанное Windows забывает, поэтому историю служба ведёт сама.
 /// </summary>
 internal sealed class NotificationService : INotificationService, IDisposable
 {
     const string AppsFolder = @"shell:AppsFolder\";
-    const int IconSize = 48;
+    /// <summary>Edge в меню «Пуск»: у имени, под которым он пишет, значка нет, один пустой листок.</summary>
+    public const string EdgeItem = AppsFolder + "MSEdge";
+    /// <summary>В пикселях экрана: на крупном масштабе 48 точек растянулись бы, и лица стали бы мутными.</summary>
+    static readonly int s_side = Math.Max(48, (int)MathF.Ceiling(Views.PeekView.PictureSize * PInvoke.GetDpiForSystem() / 96f));
+    /// <summary>Пока на уведомление смотрят, программа может его заменить; что было раньше, к делу не относится.</summary>
+    static readonly TimeSpan ReplaceTime = TimeSpan.FromMinutes(1);
+    static readonly TimeSpan JustNow = TimeSpan.FromSeconds(10);
+    /// <summary>О том, что пришло раньше, говорить уже поздно: сигнала Windows не подала, и нашлось оно лишь сейчас.</summary>
+    static readonly TimeSpan Late = TimeSpan.FromMinutes(1);
+    /// <summary>Сообщения часто идут одно за другим, и писать историю на диск после каждого незачем.</summary>
+    static readonly TimeSpan SaveDelay = TimeSpan.FromSeconds(10);
 
-    /// <param name="Arrived">Пришедшие с прошлого чтения, о которых стоит сообщить.</param>
-    /// <param name="IsQuiet">Новое пришло, но включено «не беспокоить».</param>
+    /// <param name="Arrived">Только что пришедшие, о которых стоит сказать.</param>
+    /// <param name="IsQuiet">Включено «не беспокоить».</param>
     sealed record Reading(NotificationAccess Access, AppNotification[] Entries, AppNotification[] Arrived, bool IsQuiet = false);
 
     readonly AppSettings _settings;
+    readonly bool _hasHistory;
     readonly SynchronizationContext _ui = SynchronizationContext.Current!;
-    readonly Dictionary<string, Picture?> _icons = [];
-    AppNotification[]? _entries; // без значков, новые сначала; null, пока список ни разу не прочитан
-    bool _isConnected, _isReading, _isStale;
+    readonly Dictionary<string, Picture?> _icons = []; // программ и сайтов, см. IconOf
+    readonly HashSet<string> _asked = []; // чьи значки уже ищут
+    readonly Dictionary<uint, ToastDetails> _details = []; // о тех, что лежат в центре уведомлений
+    readonly List<AppNotification> _unasked = []; // о ком ещё не спрашивали; мессенджер мог их уже и убрать
+    readonly HashSet<uint> _dismissed = []; // убранные: начатое раньше чтение могло бы вернуть их в историю
+    AppNotification[]? _entries; // как их отдал слушатель, новые сначала; null, пока список ни разу не прочитан
+    NotificationHistory? _history; // null, пока не прочитана с диска и если её не ведут
+    bool _isConnected, _isReading, _isStale, _isLooking, _isShown, _isDirty, _isSaving;
+    Task _writing = Task.CompletedTask; // файл один, и пишут в него по очереди: старая запись не должна лечь поверх новой
 
     public NotificationAccess Access { get; private set; } = NotificationAccess.NeedsSetup;
     public IReadOnlyList<AppNotification> Items { get; private set; } = [];
+    public IReadOnlyList<AppNotification> History { get; private set; } = [];
     public event Action? Changed;
     public event Action<AppNotification>? Arrived;
-    public event Action? Passed;
+    public event Action<AppNotification>? Passed;
 
-    public NotificationService(AppSettings settings)
+    /// <param name="hasHistory">Вести историю. Файл у неё один, поэтому и вести её должен кто-то один.</param>
+    public NotificationService(AppSettings settings, bool hasHistory)
     {
-        _settings = settings;
+        (_settings, _hasHistory) = (settings, hasHistory);
         if (settings.ReadNotifications) Connect();
     }
 
@@ -53,9 +73,13 @@ internal sealed class NotificationService : INotificationService, IDisposable
                 break;
             case NotificationAccess.NeedsPermission:
                 // Вопрос Windows показывает только из потока интерфейса.
-                try { await UserNotificationListener.Current.RequestAccessAsync(); }
-                catch (Exception) { } // те же причины, что в ReadAsync
-                Refresh();
+                try
+                {
+                    var answer = await UserNotificationListener.Current.RequestAccessAsync();
+                    Log.Write("слушатель", $"на просьбу о доступе Windows ответила: {answer}");
+                }
+                catch (Exception e) { Log.Write("слушатель", $"просьба о доступе не удалась: {Log.Describe(e)}"); } // те же причины, что в ReadAsync
+                Read();
                 break;
             case NotificationAccess.Denied:
                 await Task.Run(() => Launch("ms-settings:privacy-notifications"));
@@ -73,36 +97,59 @@ internal sealed class NotificationService : INotificationService, IDisposable
     void Connect()
     {
         _isConnected = true;
-        NotificationSignal.Start(() => _ui.Post(static self => ((NotificationService)self!).Refresh(), this));
-        Refresh();
+        NotificationSignal.Start(() => _ui.Post(static self => ((NotificationService)self!).Read(), this));
+        Read();
     }
 
     public void Disconnect()
     {
         _settings.ReadNotifications = false;
-        Dispose();
-        _entries = null;
+        Stop();
+        (_entries, _history, _isDirty) = (null, null, false);
         _icons.Clear();
+        _asked.Clear();
+        _details.Clear();
+        _unasked.Clear();
+        EraseFile(); // раз читать их больше нельзя, то и хранить
         Publish(NotificationAccess.NeedsSetup);
     }
 
-    public void Dispose()
+    void Stop()
     {
         _isConnected = false;
         NotificationSignal.Stop();
     }
 
+    public void Dispose()
+    {
+        Stop();
+        Flush();
+    }
+
+    public void Refresh()
+    {
+        _isShown = true;
+        Read();
+    }
+
+    public void Check()
+    {
+        if (_isConnected) Read();
+    }
+
     // async void: ошибка в самом приложении должна быть видна, а не остаться в забытой задаче.
-    public async void Refresh()
+    async void Read()
     {
         _isStale = true;
         if (_isReading) return;
         _isReading = true;
+        if (_hasHistory && _history is null && await Task.Run(HistoryFile.Read) is var history && _isConnected) _history = history;
         while (_isStale && _isConnected)
         {
             _isStale = false;
             var known = _entries;
-            var reading = await Task.Run(() => ReadAsync(known));
+            AppNotification[] past = [.. _history?.Items ?? []];
+            var reading = await Task.Run(() => ReadAsync(known, past));
             if (reading is not null && _isConnected) Apply(reading);
         }
         _isReading = false;
@@ -112,7 +159,8 @@ internal sealed class NotificationService : INotificationService, IDisposable
 
     /// <param name="known">Уже прочитанное: само уведомление не меняется, поэтому второй раз его не разбирают.</param>
     /// <returns>null, если служба уведомлений не ответила. Повтором станет следующий сигнал или открытие страницы.</returns>
-    static async Task<Reading?> ReadAsync(AppNotification[]? known)
+    /// <param name="past">История: по ней после перезапуска видно, о чём остров уже говорил.</param>
+    static async Task<Reading?> ReadAsync(AppNotification[]? known, AppNotification[] past)
     {
         try
         {
@@ -133,12 +181,21 @@ internal sealed class NotificationService : INotificationService, IDisposable
             }
             entries.Sort((a, b) => (b.Time, b.Id).CompareTo((a.Time, a.Id))); // у пришедших разом время бывает одинаковым
 
-            AppNotification[] arrived = known is null ? [] : [.. entries.Except(known).Where(HasBanner)];
-            bool isQuiet = arrived.Length > 0 && ToastNotificationManager.GetDefault().NotificationMode != ToastNotificationMode.Unrestricted;
-            return new(access, [.. entries], isQuiet ? [] : arrived, isQuiet);
+            // При запуске в центре лежит всякое, но о пришедшем только что остров скажет: окошко Windows он уже спрятал.
+            var now = DateTime.UtcNow;
+            AppNotification[] fresh = [.. known is not null ? entries.Except(known).Where(entry => now - entry.Time < Late) : entries.Where(entry => now - entry.Time < JustNow && !past.Any(old => NotificationHistory.IsSame(old, entry)))];
+            var mode = fresh.Length > 0 ? ToastNotificationManager.GetDefault().NotificationMode : ToastNotificationMode.Unrestricted;
+            Log.Write("слушатель", $"в центре {entries.Count}, новых {fresh.Length}, режим {mode}");
+            foreach (var entry in fresh)
+                Log.Write("слушатель", $"№{entry.Id} от {entry.AppId}: знаков в заголовке {entry.Title.Length}, в тексте {entry.Text.Length}, отправлено {(now - entry.Time).TotalSeconds:0.00} с назад, окошки у программы включены: {HasBanner(entry)}");
+            return new(access, [.. entries], [.. fresh.Where(HasBanner)], IsQuiet: mode != ToastNotificationMode.Unrestricted);
         }
         // Служба уведомлений Windows ещё не запустилась после входа или перезапускается; CsWinRT превращает её коды в исключения разных типов.
-        catch (Exception) { return null; }
+        catch (Exception e)
+        {
+            Log.Write("слушатель", $"не ответил: {Log.Describe(e)}");
+            return null;
+        }
     }
 
     /// <returns>null, если программа не представилась Windows: слушатель отдаёт и такие уведомления, но в самом центре уведомлений их нет.</returns>
@@ -152,10 +209,14 @@ internal sealed class NotificationService : INotificationService, IDisposable
             return new(source.Id, app.DisplayInfo.DisplayName, title, text, source.CreationTime.UtcDateTime, null, app.AppUserModelId);
         }
         // Для таких AppInfo отвечает ошибкой. Другие ошибки документация тоже советует ловить у каждого уведомления отдельно, чтобы не пропали остальные.
-        catch (Exception) { return null; }
+        catch (Exception e)
+        {
+            Log.Write("слушатель", $"№{source.Id} пропущено: {Log.Describe(e)}");
+            return null;
+        }
     }
 
-    /// <summary>Окошки отдельной программы можно выключить в параметрах Windows: тогда её уведомления молча ложатся в центр, и остров о них тоже не говорит.</summary>
+    /// <summary>Окошки отдельной программы можно выключить в параметрах Windows: тогда её уведомления молча ложатся в центр, и остров о них тоже не говорит. Если окошко появится всё равно, он его вернёт, см. ToastWindow.</summary>
     static bool HasBanner(AppNotification item) =>
         Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + item.AppId, "ShowBanner", null) is not 0;
 
@@ -165,94 +226,214 @@ internal sealed class NotificationService : INotificationService, IDisposable
     /// <summary>Файл, который программа записала в реестр как значок своих уведомлений, а если его нет — сама программа из меню «Пуск».</summary>
     static string IconSource(string app)
     {
+        if (app.StartsWith(ToastDetails.SitePrefix)) return app;
         string file = Environment.ExpandEnvironmentVariables(Registry.GetValue(@"HKEY_CLASSES_ROOT\AppUserModelId\" + app, "IconUri", null) as string ?? "");
-        return File.Exists(file) ? file : AppsFolder + app;
+        return File.Exists(file) ? file : InStartMenu(app);
     }
+
+    static string InStartMenu(string app) => app.StartsWith(ToastContent.Edge) ? EdgeItem : AppsFolder + app;
 
     // ---- Поток интерфейса: состояние ----
 
     void Apply(Reading reading)
     {
+        if (_hasHistory) _unasked.AddRange(reading.Entries.Except(_entries ?? []));
         // Когда доступ вернут, прежние уведомления не должны сойти за новые.
         _entries = reading.Access == NotificationAccess.Granted ? reading.Entries : null;
+        foreach (uint gone in _details.Keys.Except((_entries ?? []).Select(entry => entry.Id)).ToArray()) _details.Remove(gone);
+        if (reading.Access == NotificationAccess.Denied && _history is { Items.Count: > 0 })
+        {
+            (_history, _isDirty) = (new(), false); // читать их запретила сама Windows
+            EraseFile();
+        }
         Publish(reading.Access);
-        if (reading.IsQuiet) Passed?.Invoke();
-        foreach (var entry in reading.Arrived.Reverse()) Arrived?.Invoke(WithIcon(entry));
-        LoadIcons();
+        foreach (var entry in reading.Arrived.Reverse()) (reading.IsQuiet ? Passed : Arrived)?.Invoke(WithIcon(Complete(entry)));
+        LoadDetails();
     }
 
-    void Publish(NotificationAccess access)
+    /// <param name="late">О нём только что узнали, кто это. Мессенджер мог убрать его и раньше, но в истории оно должно стоять с фотографией.</param>
+    void Publish(NotificationAccess access, AppNotification? late = null)
     {
-        AppNotification[] items = [.. (_entries ?? []).Select(WithIcon)];
-        if (access == Access && items.SequenceEqual(Items)) return;
-        (Access, Items) = (access, items);
+        AppNotification[] entries = [.. (_entries ?? []).Select(Complete)], items = [.. entries.Select(WithIcon)];
+        IEnumerable<AppNotification> fresh = late is null ? entries : entries.Append(Complete(late));
+        if (_history?.Merge(fresh.Where(entry => !_dismissed.Contains(entry.Id) && entry.AppId != NotificationCheck.App), DateTime.UtcNow) == true) SaveLater();
+        AppNotification[] history = [.. (_history?.Items ?? []).Select(WithIcon)];
+        if (access == Access && items.SequenceEqual(Items) && history.SequenceEqual(History)) return;
+        if (access != Access) Log.Write("слушатель", $"доступ: {Access} → {access}");
+        (Access, Items, History) = (access, items, history);
         Changed?.Invoke();
     }
 
-    AppNotification WithIcon(AppNotification entry) => entry with { Icon = _icons.GetValueOrDefault(entry.AppId) };
-
-    /// <summary>Значки программ, которых ещё не было. Пока они не готовы, уведомления показываются без них.</summary>
-    async void LoadIcons()
+    /// <summary>Добавляет к уведомлению то, что о нём узнали отдельно.</summary>
+    AppNotification Complete(AppNotification entry)
     {
-        string[] apps = [.. (_entries ?? []).Select(entry => entry.AppId).Distinct().Except(_icons.Keys)];
-        if (apps.Length == 0) return;
-        foreach (string app in apps) _icons[app] = null;
+        bool isAnswered = _details.TryGetValue(entry.Id, out var its);
+        its ??= ToastDetails.Unknown;
+        entry = entry with { Link = its.Link, Face = its.Face, IsWaiting = its.IsWaiting };
+        // Тот же человек только что писал: ждать ответа незачем. А если спрашивать уже не о чем, то и выручить может только прежнее.
+        var known = its.IsLost ? _history?.Recall(entry) : null;
+        if (known is not null) entry = entry with { Link = its.Link.Length > 0 ? its.Link : known.Link, Face = known.Face };
+        return entry with { IsReady = (isAnswered || known is not null) && _icons.ContainsKey(IconOf(entry)) };
+    }
 
-        string[] sources = await Task.Run(() => apps.Select(IconSource).ToArray());
-        int next = 0;
-        await foreach (var icon in ShellPicture.LoadAsync(sources, IconSize))
+    /// <summary>Значки сайтов хранит только Edge. У остальных браузеров все сайты стоят под значком самого браузера.</summary>
+    static string IconOf(AppNotification entry) => entry.Link.Length > 0 && entry.AppId.StartsWith(ToastContent.Edge) ? ToastDetails.SitePrefix + entry.Link : entry.AppId;
+
+    AppNotification WithIcon(AppNotification entry) => entry with { Icon = _icons.GetValueOrDefault(IconOf(entry)) };
+
+    /// <summary>Узнаёт о новых, кто их прислал. Пока ответа нет, они стоят под значком программы.</summary>
+    async void LoadDetails()
+    {
+        if (!_hasHistory) return; // окну настроек довольно знать, пускают ли остров к уведомлениям
+        LoadIcons();
+        if (_isLooking) return;
+        _isLooking = true;
+        while (_isConnected && _unasked.Count > 0)
         {
-            _icons[apps[next++]] = icon;
+            AppNotification[] asked = [.. _unasked];
+            _unasked.Clear();
+            int next = 0;
+            await foreach (var its in ToastDetails.LoadAsync([.. asked.Select(entry => entry.Id)], s_side)) Learn(asked[next++], its);
+            while (next < asked.Length) Learn(asked[next++], ToastDetails.Unknown); // помощник не запустился
+        }
+        _isLooking = false;
+    }
+
+    void Learn(AppNotification entry, ToastDetails its)
+    {
+        if (!_isConnected) return;
+        // Двадцать сообщений одного человека обходятся одной фотографией.
+        if (its.Face is { } face) its = its with { Face = _details.Values.Select(known => known.Face).Concat((_history?.Items ?? []).Select(known => known.Face)).FirstOrDefault(known => known?.IsSame(face) == true) ?? face };
+        _details[entry.Id] = its;
+        Log.Write("отправитель", $"№{entry.Id}: сайт {(its.Link.Length > 0 ? new Uri(its.Link).Host : "нет")}, лицо: {(its.Face is not null ? "есть" : its.IsLost ? "найти не вышло" : "не приложено")}, ждёт ответа: {its.IsWaiting}");
+        // Догадка, чьё это, могла и не оправдаться: сайт оказался другим.
+        bool isWrongGuess = its.IsLost && its.Link.Length > 0 && _history?.Items.FirstOrDefault(known => NotificationHistory.IsSame(known, entry)) is { Link.Length: > 0 } guess && guess.Link != its.Link;
+        if (!its.IsLost && _history?.Settle(Complete(entry)) == true || isWrongGuess && _history!.Settle(entry with { Link = its.Link })) SaveLater();
+        LoadIcons(entry);
+        Publish(Access, late: Access == NotificationAccess.Granted ? entry : null);
+        if (!Array.Exists(_entries ?? [], known => known.Id == entry.Id)) _details.Remove(entry.Id);
+    }
+
+    /// <summary>
+    /// Значки, которых ещё не было. Для истории они нужны, только когда её открыли.
+    /// </summary>
+    /// <param name="late">О нём только что узнали, от кого оно, но мессенджер мог его уже и убрать.</param>
+    async void LoadIcons(AppNotification? late = null)
+    {
+        var all = (_entries ?? []).Where(entry => !ToastContent.IsBrowser(entry.AppId) || _details.ContainsKey(entry.Id)).Select(Complete); // от какого сайта, нужно узнать сначала
+        if (late is not null) all = all.Append(Complete(late));
+        if (_isShown) all = all.Concat(_history?.Items ?? []);
+        string[] names = [.. all.Select(IconOf).Distinct().Except(_asked)];
+        if (names.Length == 0) return;
+        _asked.UnionWith(names);
+
+        string[] sources = await Task.Run(() => names.Select(IconSource).ToArray());
+        int next = 0;
+        await foreach (var icon in ShellPicture.LoadAsync(sources, s_side))
+        {
+            if (icon is null) Log.Write("отправитель", $"у {names[next]} нет значка");
+            _icons[names[next++]] = icon;
             Publish(Access);
         }
+        while (next < names.Length) _icons[names[next++]] = null;
+        Publish(Access);
+    }
+
+    async void SaveLater()
+    {
+        _isDirty = true;
+        if (_isSaving) return;
+        _isSaving = true;
+        await Task.Delay(SaveDelay);
+        _isSaving = false;
+        Save();
+    }
+
+    void Save()
+    {
+        if (!_isDirty || _history is null) return;
+        _isDirty = false;
+        byte[] data = _history.Write();
+        _writing = _writing.ContinueWith(_ => HistoryFile.Write(data), TaskScheduler.Default);
+    }
+
+    void EraseFile() => _writing = _writing.ContinueWith(_ => HistoryFile.Delete(), TaskScheduler.Default);
+
+    public void Flush()
+    {
+        Save();
+        _writing.Wait(1000);
     }
 
     // ---- Команды ----
 
     public async void Open(AppNotification notification)
     {
-        // Пока на него смотрели, программа могла его заменить, и тогда открывается новое. А если убрала совсем, остаётся открыть её саму.
         var entries = _entries ?? [];
-        var its = Array.Find(entries, entry => entry.Id == notification.Id)
-            ?? Array.Find(entries, entry => entry.AppId == notification.AppId && entry.Title == notification.Title) ?? notification;
+        var its = Array.Find(entries, entry => NotificationHistory.IsSame(entry, notification));
+        // Только что пришедшее программа могла заменить, и тогда открывается новое. У давно прочитанного под тем же заголовком бывает уже совсем другое.
+        if (its is null && DateTime.UtcNow - notification.Time < ReplaceTime)
+            its = Array.Find(entries, entry => entry.AppId == notification.AppId && entry.Title == notification.Title && Complete(entry).Link == notification.Link);
         PInvoke.AllowSetForegroundWindow(uint.MaxValue); // щёлкнули по острову, а на передний план выйдет другая программа
         // Окошко узнают по заголовку, а он бывает одинаковым: нажимать можно, только если новее с таким же нет.
-        bool isNewest = Array.Find(entries, entry => entry.Title == its.Title)?.Id == its.Id;
-        if (isNewest && await Task.Run(() => ToastPress.Press(its.Title)))
+        bool isNewest = its is not null && Array.Find(entries, entry => entry.Title == its.Title)?.Id == its.Id;
+        if (isNewest && await Task.Run(() => ToastPress.Press(its!.Title)))
         {
-            Refresh(); // из центра уведомлений Windows убирает его сама
+            Read(); // из центра уведомлений Windows убирает его сама
             return;
         }
-        // Окошка уже нет, и о чём было уведомление, программа не узнает: остаётся открыть её саму.
+        // Окошка уже нет, и о чём было уведомление, программа не узнает: остаётся открыть сайт или её саму.
         Run(listener =>
         {
-            if (Launch(AppsFolder + its.AppId)) listener.RemoveNotification(its.Id);
-            else Launch("ms-actioncenter:"); // программы нет в меню «Пуск», но в центре уведомлений Windows это уведомление откроется как обычно
+            bool isOpen = notification.Link.Length > 0 && LaunchSite(notification) || Launch(InStartMenu(notification.AppId));
+            if (!isOpen) Launch("ms-actioncenter:"); // программы нет в меню «Пуск», но в центре уведомлений Windows это уведомление откроется как обычно
+            else if (its is not null) listener.RemoveNotification(its.Id);
         });
     }
 
-    public void Dismiss(AppNotification notification) => Run(listener => listener.RemoveNotification(notification.Id));
+    /// <summary>Вместе с повторами: в списке они стоят одной строкой, и убранная строка не должна тут же вернуться.</summary>
+    public void Dismiss(AppNotification notification) =>
+        Forget([notification], [.. (_entries ?? []).Where(entry => NotificationHistory.IsSame(entry, notification) || NotificationHistory.IsEcho(Complete(entry), notification))]);
 
-    /// <summary>По одному, а не ClearNotifications: тот убрал бы и то, что пришло только что и на странице ещё не показано.</summary>
-    public void DismissAll()
+    /// <summary>По одному, а не ClearNotifications: тот убрал бы и то, что пришло только что и на карточке ещё не показано.</summary>
+    public void DismissAll() => Forget([.. History], [.. Items]);
+
+    /// <param name="rows">Строки истории.</param>
+    /// <param name="present">То из них, что ещё лежит в центре уведомлений Windows.</param>
+    void Forget(AppNotification[] rows, AppNotification[] present)
     {
-        var items = Items;
-        Run(listener => { foreach (var item in items) listener.RemoveNotification(item.Id); });
+        if (_dismissed.Count > 1000) _dismissed.Clear(); // нужны они на доли секунды
+        foreach (var item in rows.Concat(present))
+        {
+            if (item.Id != 0) _dismissed.Add(item.Id);
+            _isDirty |= _history?.Remove(item) == true;
+        }
+        Save(); // сразу: убирают и то, что не хотят хранить
+        Publish(Access);
+        if (present.Length > 0) Run(listener => { foreach (var item in present) listener.RemoveNotification(item.Id); });
     }
 
     async void Run(Action<UserNotificationListener> command)
     {
         try { await Task.Run(() => command(UserNotificationListener.Current)); }
         catch (Exception) { } // те же причины, что в ReadAsync; что вышло на самом деле, покажет свежий список
-        Refresh();
+        Read();
     }
 
+    /// <summary>Сайт открывается в том браузере, который о нём написал: там в него уже вошли.</summary>
+    static bool LaunchSite(AppNotification notification) => notification.AppId switch
+    {
+        var app when app.StartsWith(ToastContent.Edge) || app.StartsWith("MSEdge") => Launch("msedge.exe", notification.Link),
+        var app when app.StartsWith("Chrome") => Launch("chrome.exe", notification.Link),
+        _ => Launch(notification.Link),
+    };
+
     /// <returns>false, если открывать нечего.</returns>
-    static bool Launch(string target)
+    static bool Launch(string target, string arguments = "")
     {
         try
         {
-            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose();
+            Process.Start(new ProcessStartInfo(target, arguments) { UseShellExecute = true })?.Dispose();
             return true;
         }
         catch (Win32Exception) { return false; } // у программы нет ярлыка в меню «Пуск», или её успели удалить

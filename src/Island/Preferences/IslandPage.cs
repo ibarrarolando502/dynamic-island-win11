@@ -22,8 +22,9 @@ sealed class IslandPage : PreferencePage
     readonly Row _notifications;
     NotificationAccess _access;
     readonly Row? _update;
-    string _updateNote = "Щёлкните, чтобы проверить, нет ли новой";
-    bool _isChecking, _isUpdateReady;
+    readonly Row _test;
+    string _updateNote = "Щёлкните, чтобы проверить, нет ли новой", _testNote = "Остров пошлёт одно сам себе и скажет, где оно пропало";
+    bool _isChecking, _isUpdateReady, _isTesting;
     bool _isAsking; // уведомления только что включили, и Windows может захотеть спросить
 
     public IslandPage(Painter painter, Vector2 position, Vector2 size, Desk desk) : base(painter, position, size)
@@ -59,6 +60,15 @@ sealed class IslandPage : PreferencePage
             AddSwitch("Обновляться самому", "Новая версия встаёт, пока вас нет за компьютером", () => settings.UpdatesItself, value => settings.UpdatesItself = value);
             _update = AddRow(behavior, TallRowHeight, 0, CheckUpdate);
         }
+
+        behavior = AddGroup("Режим разработчика");
+        AddSwitch("Подробный журнал", "Что делает остров. Тексты сообщений и имена в него не попадают", () => settings.KeepsLog, value =>
+        {
+            settings.KeepsLog = value;
+            Log.Start("настройки"); // пишет и это окно
+        });
+        _test = AddRow(behavior, TallRowHeight, 0, TestNotifications);
+        AddRow(behavior, TallRowHeight, 0, ShowLog).Set("Показать журнал", "Если что-то не работает, пришлите этот файл автору");
 
         Row AddSwitch(string name, string about, Func<bool> isOn, Action<bool> change)
         {
@@ -101,6 +111,25 @@ sealed class IslandPage : PreferencePage
         _desk.Refresh();
     }
 
+    async void TestNotifications()
+    {
+        if (_isTesting) return;
+        (_isTesting, _testNote) = (true, "Проверяю");
+        _desk.Refresh();
+        (_testNote, _isTesting) = (await Services.NotificationCheck.Run(), false);
+        _desk.Refresh();
+    }
+
+    void ShowLog()
+    {
+        if (File.Exists(Log.FilePath)) Services.Explorer.Reveal(Log.FilePath);
+        else
+        {
+            _testNote = "Журнала пока нет. Включите его или проверьте уведомления";
+            _desk.Refresh();
+        }
+    }
+
     void SetNotifications(bool isOn)
     {
         _isAsking = isOn;
@@ -132,9 +161,10 @@ sealed class IslandPage : PreferencePage
         {
             NotificationAccess.NeedsPermission => "Windows спросит, можно ли острову их читать",
             NotificationAccess.Denied => "Доступ закрыт. Щёлкните, чтобы открыть параметры Windows",
-            _ => "Вместо окошек Windows. Остров читает их сам и никуда не отправляет",
+            _ => "Никуда их не отправляет, историю за неделю хранит зашифрованной",
         });
         _update?.Set($"Версия {Setup.Installer.Version}", _updateNote);
+        _test.Set("Проверить уведомления", _testNote);
         foreach (var (picture, isOn) in _switches) picture.Set(isOn());
         return Never;
     }

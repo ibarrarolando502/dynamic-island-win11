@@ -9,6 +9,49 @@ public record Picture(byte[] Pixels, int Size)
     public bool IsFull => IsOpaque(0) && IsOpaque(Size - 1) && IsOpaque(Size * (Size - 1)) && IsOpaque(Size * Size - 1);
 
     bool IsOpaque(int pixel) => Pixels[4 * pixel + 3] == 255;
+
+    /// <summary>Она же, обрезанная по кругу; край сглажен.</summary>
+    public Picture ToCircle()
+    {
+        var pixels = (byte[])Pixels.Clone();
+        float middle = (Size - 1) / 2f;
+        for (int y = 0; y < Size; y++)
+            for (int x = 0; x < Size; x++)
+            {
+                float cover = Math.Clamp(Size / 2f - MathF.Sqrt((x - middle) * (x - middle) + (y - middle) * (y - middle)) + 0.5f, 0, 1);
+                if (cover < 1) for (int i = 4 * (y * Size + x), end = i + 4; i < end; i++) pixels[i] = (byte)(pixels[i] * cover);
+            }
+        return new(pixels, Size);
+    }
+
+    /// <summary>Точка в точку та же.</summary>
+    public bool IsSame(Picture other) => ReferenceEquals(this, other) || Size == other.Size && Pixels.AsSpan().SequenceEqual(other.Pixels);
+
+    /// <summary>
+    /// На взгляд это одно и то же: например, программа прислала вместо фотографии собственный значок. Сравнивается крупная сетка и только внутри круга:
+    /// размеры и поля у картинок бывают разные, а фотографии уже обрезаны.
+    /// </summary>
+    public bool LooksLike(Picture other)
+    {
+        const int cells = 12, allowed = 14; // среднее отличие клетки из 255
+        int difference = 0, count = 0;
+        for (int y = 0; y < cells; y++)
+            for (int x = 0; x < cells; x++)
+            {
+                float left = x + 0.5f - cells / 2f, top = y + 0.5f - cells / 2f;
+                if (left * left + top * top > 25) continue;
+                for (int channel = 0; channel < 4; channel++, count++) difference += Math.Abs(Average(x, y, cells, channel) - other.Average(x, y, cells, channel));
+            }
+        return difference <= allowed * count;
+    }
+
+    int Average(int x, int y, int cells, int channel)
+    {
+        int left = x * Size / cells, right = Math.Max(left + 1, (x + 1) * Size / cells), top = y * Size / cells, bottom = Math.Max(top + 1, (y + 1) * Size / cells), sum = 0;
+        for (int row = top; row < bottom; row++)
+            for (int column = left; column < right; column++) sum += Pixels[4 * (row * Size + column) + channel];
+        return sum / ((right - left) * (bottom - top));
+    }
 }
 
 /// <summary>Обложка и цвет, подобранный под неё.</summary>

@@ -187,6 +187,9 @@ static class Installer
         foreach (string link in (ReadOnlySpan<string>)[s_menuLink, s_desktopLink])
             if (PointsHere(link)) File.Delete(link);
         Registry.CurrentUser.DeleteSubKeyTree(AppsKey, throwOnMissingSubKey: false);
+        HistoryFile.Delete(); // чужие сообщения без острова хранить незачем
+        NotificationCheck.Forget();
+        Interop.Log.Delete();
         if (!withData) return;
         Registry.CurrentUser.DeleteSubKeyTree(@"Software\" + Program.Name, throwOnMissingSubKey: false);
         string data = Path.Combine(FolderOf(Environment.SpecialFolder.LocalApplicationData), Program.Name);

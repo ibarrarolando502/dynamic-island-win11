@@ -42,9 +42,20 @@ sealed class App : IDisposable
     const double KeptTime = 2.5;
     /// <summary>Столько секунд остров обходится без своих клавиш, пока в настройках выбирают новые. Если окно настроек за это время пропало, он берёт их обратно сам.</summary>
     const double KeysAbsence = 60;
-    /// <summary>Столько секунд уведомление точно видно, если за ним уже ждёт следующее. На раскрытой карточке это одна строка, и её читают дольше.</summary>
-    const double SayTime = 2.5, SayLineTime = 4;
-    /// <summary>Больше этого в очереди не ждёт: остальные найдутся в центре уведомлений.</summary>
+    /// <summary>Столько секунд уведомление точно видно, если за ним уже ждёт другой человек, и столько — если их собралось много. На раскрытой карточке это одна строка, и её читают дольше.</summary>
+    const double SayTime = 2, CrowdTime = 1.2, SayLineTime = 4;
+    const int Crowd = 3;
+    /// <summary>И последнее слово человека видно не меньше этого, даже если пришло оно перед самой сменой.</summary>
+    const double WordTime = 1;
+    /// <summary>Мессенджеры убирают свои уведомления через секунду-другую, даже если их никто не видел. О пришедшем так недавно остров всё равно скажет.</summary>
+    const double WithdrawnTime = 10;
+    /// <summary>За столько секунд становится ясно, обычное это уведомление или ждёт ответа.</summary>
+    const double AwaitTime = 9;
+    /// <summary>Слушатель и окошко Windows сообщают об одном и том же уведомлении не дальше стольких секунд друг от друга.</summary>
+    const double SameToast = 3;
+    /// <summary>Столько секунд только что пришедшее уведомление ждёт свой значок: обычно он находится втрое быстрее, а сменяться на глазах ему незачем.</summary>
+    const double IconTime = 0.5;
+    /// <summary>Больше этого в очереди не ждёт: остальные найдутся в истории.</summary>
     const int MaxWaiting = 6;
     /// <summary>Под курсором уведомление остаётся, но если мышь столько секунд никто не трогал, его уже не читают: она просто лежит.</summary>
     const double ReadingTime = 30;
@@ -88,8 +99,11 @@ sealed class App : IDisposable
     Peek _peek = new(PeekKind.Notification, "", "");
     AppNotification? _shown; // уведомление, которое сейчас видно
     int? _shownLine; // на какой строке карточки; null — на самой капсуле
-    readonly List<AppNotification> _waiting = []; // а эти ждут своей очереди
-    double _saidAt = double.NegativeInfinity, _lineUntil = double.NegativeInfinity; // когда его показали; до какого времени занята строка на карточке
+    readonly List<(AppNotification Item, double At)> _waiting = []; // а эти ждут своей очереди; At — когда пришли
+    readonly List<(AppNotification Item, double At)> _passed = []; // об этих, скорее всего, промолчит и сама Windows: включено «не беспокоить» или открыта игра
+    AppNotification? _awaited; // ждёт ответа: звонок, будильник
+    bool _isOverdue; // окошко Windows не уходит, а что в нём, ещё не известно
+    double _saidAt = double.NegativeInfinity, _chatAt = double.NegativeInfinity; // когда его показали; с каких пор видно этого человека
     bool _showsNotifications;
     CardKind _lastCard;
     Vector2? _filesPressedAt; // нажали на стопку файлов: сейчас её либо потянут, либо отпустят
@@ -227,8 +241,12 @@ sealed class App : IDisposable
         };
         services.Jobs.Changed += OnJobChanged;
         services.Notifications.Changed += OnNotificationsChanged;
-        services.Notifications.Arrived += OnNotificationArrived;
-        services.Notifications.Passed += _toasts.Pass;
+        services.Notifications.Arrived += item => OnNotificationArrived(item, isQuiet: false);
+        services.Notifications.Passed += item => OnNotificationArrived(item, isQuiet: true);
+        _toasts.Appeared += OnToastAppeared;
+        _toasts.Awaiting += OnToastAwaiting;
+        _toasts.Gone += OnToastGone;
+        _window.SessionEnding += services.Notifications.Flush;
 
         ApplySettings();
         if (isDemo) return;
@@ -246,6 +264,9 @@ sealed class App : IDisposable
 
     void Refresh(double now)
     {
+        // Окошек Windows нет нигде, пока уведомления может показать остров. Поверх игры или фильма он для этого выходит сам, если Windows решила, что это важно.
+        _toasts.IsHiding = !_isDemo && _showsNotifications && !_isHiddenByUser && _services.Notifications.Access == NotificationAccess.Granted;
+        if (_awaited is not null && !_toasts.IsOnScreen) StopAwaiting();
         if (_timer.TryFinish(now)) OnTimeUp(now);
         var media = _services.Media.Current;
         _model.SetMedia(media is not null, media is { IsPlaying: true }, now);
@@ -257,6 +278,8 @@ sealed class App : IDisposable
 
         var before = _model.Mode;
         _model.HoldsPeek = CanHoldPeek(now);
+        // Срок вышел, но своё окошко Windows ещё держит. Вдруг в нём звонок: тогда уведомление останется, и пропадать ему на пару секунд незачем.
+        if (_awaited is null && IsOnCapsule && now >= _saidAt + IslandModel.PeekDuration && now < _saidAt + AwaitTime && _toasts.IsOnScreen) _model.ExtendPeek(_saidAt + AwaitTime);
         _model.Update(now);
         bool hasMore = _waiting.Count > 0 && _model.Mode is not (IslandMode.TimerDone or IslandMode.Drop); // пришло, пока он был поверх фильма: окошка Windows уже нет
         if (_isUrgent && !hasMore && _model.Mode is not (IslandMode.Peek or IslandMode.Panel or IslandMode.Volume or IslandMode.Brightness))
@@ -266,7 +289,7 @@ sealed class App : IDisposable
             _model.Update(now);
         }
         if (before == IslandMode.TimerDone && _model.Mode != before) AlarmSound.Stop(); // раньше напоминания: оно ждало конца сигнала, и его собственный звук обрывать нельзя
-        double nextReminder = Math.Min(Remind(now), Announce(now, isOpening: before != IslandMode.Panel));
+        double nextReminder = Math.Min(Remind(now), Announce(now, before));
         var mode = _model.Mode;
         double next = Math.Min(Math.Min(_model.NextChange, nextReminder), _timer.FinishAt);
 
@@ -277,6 +300,7 @@ sealed class App : IDisposable
         var view = ViewFor(mode == IslandMode.Hidden ? IslandMode.Rest : mode);
         if (before != mode)
         {
+            Log.Write("остров", $"{before} → {mode}");
             if (before == IslandMode.Panel)
             {
                 Panel!.Close();
@@ -304,8 +328,6 @@ sealed class App : IDisposable
         if (mode != IslandMode.Hidden) isMoving |= _stage.Tuck(_model.IsTucked, _model.IsPointerOver, _window.Lift, now);
         if (isMoving) UpdateHitShape();
         _window.LetsClicksThrough = _model.LetsClicksThrough;
-        // Окошко Windows не нужно, только пока уведомления и правда показывает остров: ему дали их читать, и сам он на экране.
-        _toasts.IsHiding = !_isDemo && _showsNotifications && mode != IslandMode.Hidden && _services.Notifications.Access == NotificationAccess.Granted;
         if (IsMusicVisible) StartSpectrum(now);
         _refresh.Due = next;
         // Идущий таймер обновляет остров каждую секунду. Откладывай он уборку, она не наступила бы до самого его конца.
@@ -573,6 +595,7 @@ sealed class App : IDisposable
 
     void ApplySettings()
     {
+        if (!_isDemo && Log.Start("остров")) Task.Run(SystemReport.Write);
         _model.OpensOnHover = _settings.OpensOnHover;
         _showsNotifications = _settings.ShowNotifications;
         TakeKeys();
@@ -671,11 +694,11 @@ sealed class App : IDisposable
         if (!_isDemo) AlarmSound.Play();
     }
 
-    void ShowPeek(Peek peek, double now)
+    void ShowPeek(Peek peek, double now, double duration = IslandModel.PeekDuration)
     {
         _peek = peek;
         _model.HoldsPeek = CanHoldPeek(now);
-        _model.ShowPeek(now);
+        _model.ShowPeek(now, duration);
         // Об уведомлении уже просигналила сама Windows, а отказ принять файлы пользователь видит: он только что их бросил.
         if (!_isDemo && peek.Kind == PeekKind.Reminder) AlarmSound.PlayReminder();
     }
@@ -822,7 +845,7 @@ sealed class App : IDisposable
         }
         else if (_model.Mode == IslandMode.Peek && _peek.Kind == PeekKind.Notification)
         {
-            if (Clock.Now - _saidAt >= PanelView.DoubleClickTime) OpenNotification(); // иначе метили ещё в капсулу или в прошлое уведомление
+            if (Clock.Now - _chatAt >= PanelView.DoubleClickTime) OpenNotification(); // иначе метили ещё в капсулу или в прошлое уведомление
         }
         else if (_model.Mode != IslandMode.Peek || _peek.Card is not null) _model.Click();
         Refresh();
@@ -970,77 +993,163 @@ sealed class App : IDisposable
         _services.Notifications.RequestAccess();
     }
 
-    void OnNotificationArrived(AppNotification notification)
+    /// <param name="isQuiet">Включено «не беспокоить».</param>
+    void OnNotificationArrived(AppNotification notification, bool isQuiet)
     {
-        if (!_showsNotifications || _model.Mode == IslandMode.Hidden) return; // пока острова на экране нет, уведомления показывает Windows
+        if (_isHiddenByUser && notification.AppId == NotificationCheck.App) _settings.CheckAnswer = NotificationCheck.Hidden;
+        if (!_showsNotifications || _isHiddenByUser) return; // остров спрятали, и показать его негде: пока это снова дело Windows
         _toasts.Notice();
-        _waiting.Add(notification);
-        if (_waiting.Count > MaxWaiting) _waiting.RemoveAt(0);
+        Log.Write("очередь", $"№{notification.Id}: Windows промолчит: {isQuiet}, остров: {_model.Mode}, окошко на экране: {_toasts.IsOnScreen}, картинки готовы: {notification.IsReady}");
+        // Среди дел и в игре Windows обычно молчит, а важное показывает. Что важно, решает она, и остров узнаёт об этом по её окошку.
+        if ((isQuiet || _model.Mode == IslandMode.Hidden) && !_toasts.IsOnScreen)
+        {
+            _passed.RemoveAll(passed => Clock.Now - passed.At > SameToast); // их Windows показывать не стала
+            _passed.Add((notification, Clock.Now));
+        }
+        else Enqueue(notification);
         Refresh();
     }
 
-    /// <summary>
-    /// Показывает уведомления по очереди. Окошек Windows при этом нет, поэтому ни одно не должно пропасть из-за того, что остров занят:
-    /// на раскрытой карточке оно встаёт строкой у нижнего края, а всё остальное пережидает.
-    /// </summary>
-    /// <param name="isOpening">Если карточка раскрыта, раскрылась она только что.</param>
-    /// <returns>Когда проверить снова. Конец любого другого режима остров заметит и сам.</returns>
-    double Announce(double now, bool isOpening)
+    void OnToastAppeared()
     {
-        bool isOnCapsule = _model.Mode == IslandMode.Peek && _peek.Kind == PeekKind.Notification;
+        _services.Notifications.Check();
+        if (_passed.Count == 0) return;
+        foreach (var (item, at) in _passed)
+            if (Clock.Now - at < SameToast) Enqueue(item);
+        _passed.Clear();
+        Refresh();
+    }
+
+    /// <summary>Из нескольких сообщений одного человека ждёт только последнее: остальные есть в истории.</summary>
+    void Enqueue(AppNotification notification)
+    {
+        _toasts.Vouch();
+        int at = _waiting.FindIndex(waiting => NotificationHistory.IsSameChat(waiting.Item, notification));
+        if (at >= 0) _waiting[at] = (notification, Clock.Now);
+        else _waiting.Add((notification, Clock.Now));
+        if (_waiting.Count > MaxWaiting) _waiting.RemoveAt(0);
+    }
+
+    /// <summary>Окошко Windows давно должно было уйти, а не уходит. Если в нём звонок или будильник, на острове он останется, пока на него не ответят.</summary>
+    void OnToastAwaiting()
+    {
+        if (_awaited is not null) return; // до второго дойдёт очередь, когда разберутся с первым
+        _awaited = _services.Notifications.Items.FirstOrDefault(item => item.IsWaiting);
+        _isOverdue = _awaited is null;
+        Refresh();
+    }
+
+    /// <summary>На звонок ответили, или показывать его больше не острову.</summary>
+    void StopAwaiting()
+    {
+        if (IsOnCapsule && _shown!.Id == _awaited?.Id) HideNotification();
+        _awaited = null;
+    }
+
+    void OnToastGone()
+    {
+        _isOverdue = false;
+        StopAwaiting();
+        if (IsOnCapsule && Clock.Now >= _saidAt + IslandModel.PeekDuration && !_model.IsReadingPeek) HideNotification(); // вышел срок и обычному
+        Refresh();
+    }
+
+    void HideNotification()
+    {
+        _shown = null;
+        _model.HidePeek();
+    }
+
+    bool IsOnCapsule => _shown is not null && _shownLine is null && _model.Mode == IslandMode.Peek && _peek.Kind == PeekKind.Notification;
+
+    /// <summary>
+    /// Показывает уведомления. Окошек Windows нет, поэтому ни одно не должно пропасть из-за того, что остров занят:
+    /// на раскрытой карточке оно встаёт строкой у нижнего края, а всё остальное пережидает. По очереди идут только разные люди:
+    /// новое сообщение того, кто и так на виду, сразу сменяет прежнее.
+    /// </summary>
+    /// <param name="before">Чем остров был занят мгновение назад.</param>
+    /// <returns>Когда проверить снова. Конец любого другого режима остров заметит и сам.</returns>
+    double Announce(double now, IslandMode before)
+    {
+        bool isOnCapsule = IsOnCapsule, isOpening = before != IslandMode.Panel; // если карточка раскрыта, то раскрылась только что
         bool isVisible = _shownLine is { } line ? _model.Mode == IslandMode.Panel && !isOpening && Panel!.Line == line : isOnCapsule;
         if (_shown is not null && !isVisible)
         {
-            if (now < _saidAt + SayTime) _waiting.Insert(0, _shown); // его тут же сменила громкость или карточка, и прочесть его не успели
+            if (now < _saidAt + SayTime && !_waiting.Exists(waiting => NotificationHistory.IsSameChat(waiting.Item, _shown))) _waiting.Insert(0, (_shown, _saidAt)); // его тут же сменила громкость или карточка, и прочесть его не успели
             _shown = null;
             if (_model.Mode is IslandMode.Drop or IslandMode.TimerDone or IslandMode.Hidden) _model.HidePeek(); // иначе на капсулу оно бы ещё вернулось, а щелчок его уже не открыл бы
         }
+        if (_model.Mode == IslandMode.Hidden && before != IslandMode.Hidden) _waiting.Clear(); // начался фильм или игра: пришедшее раньше поверх них ни к чему, оно есть в истории
+        if (_awaited is not null && _shown?.Id != _awaited.Id && !_waiting.Exists(waiting => waiting.Item.Id == _awaited.Id)) _waiting.Add((_awaited, double.NegativeInfinity)); // с острова его согнали, а ответа всё нет: вернётся, как только дадут договорить другому
         if (_waiting.Count == 0) return Never;
         var items = _services.Notifications.Items;
-        _waiting.RemoveAll(waiting => !items.Any(item => item.Id == waiting.Id)); // пока оно ждало, его прочли на телефоне или программа прислала другое взамен
-        if (_model.Mode == IslandMode.Hidden || _model.Mode == IslandMode.Panel && !isOpening && Panel!.Current == CardKind.Notifications) _waiting.Clear(); // на карточке уведомлений они и так первые
+        _waiting.RemoveAll(waiting => now - waiting.At > WithdrawnTime && !items.Any(item => item.Id == waiting.Item.Id)); // пока оно ждало, его прочли на телефоне
+        if (_isHiddenByUser || _model.Mode == IslandMode.Panel && !isOpening && Panel!.Current == CardKind.Notifications) _waiting.Clear(); // на карточке уведомлений они и так первые
         if (_waiting.Count == 0) return Never;
+
+        int next = _shown is null ? -1 : _waiting.FindIndex(waiting => NotificationHistory.IsSameChat(waiting.Item, _shown));
+        bool isSameChat = next >= 0;
+        next = Math.Max(0, next);
+        // Тот, кто пишет без остановки, остальных всё-таки пропускает.
+        double say = _model.Mode == IslandMode.Panel ? SayLineTime : _waiting.Count >= Crowd ? CrowdTime : SayTime;
+        double at = _waiting[next].At, turn = Math.Min(Math.Max(_chatAt + say, _saidAt + WordTime), _chatAt + 2 * say);
+        var fresh = Latest(_waiting[next].Item);
+        if (!fresh.IsReady && now < at + IconTime) return at + IconTime;
 
         switch (_model.Mode)
         {
             case IslandMode.Panel when isOpening: return now + 0.05; // какая это карточка, станет известно через мгновение
-            case IslandMode.Panel:
-                if (now < _lineUntil) return _lineUntil;
-                (_shown, _saidAt, _lineUntil) = (Next(), now, now + SayLineTime);
-                var said = ToPeek(_shown);
-                Panel!.ShowNote(Icons.Bell, $"{said.Title}: {said.Text}", _lineUntil);
-                _shownLine = Panel.Line;
-                return _waiting.Count > 0 ? _lineUntil : Never;
+            case IslandMode.Panel when _shown is not null && !isSameChat && now < turn: return turn;
             case IslandMode.Peek when !isOnCapsule: // напоминание или ответ на клавишу
             case IslandMode.TimerDone or IslandMode.Drop or IslandMode.Volume or IslandMode.Brightness or IslandMode.Battery: return Never;
-            case IslandMode.Peek when now < _saidAt + SayTime: return _saidAt + SayTime;
-            case IslandMode.Peek when _model.IsReadingPeek: return Never; // под курсором оно не сменится
+            case IslandMode.Peek when !isSameChat && now < turn: return turn;
+            case IslandMode.Peek when !isSameChat && _model.IsReadingPeek: return Never; // под курсором один человек другого не сменит
+            case IslandMode.Hidden:
+                _isUrgent = true;
+                _model.SetHidden(false);
+                break;
         }
-        (_shown, _shownLine, _saidAt) = (Next(), null, now);
-        ShowPeek(ToPeek(_shown), now);
-        _model.Update(now);
-        return _waiting.Count > 0 ? now + SayTime : Never;
-
-        AppNotification Next()
+        _waiting.RemoveAt(next);
+        if (!isSameChat && _shown is not null && now < _saidAt + WordTime) _waiting.Add((_shown, _saidAt)); // договорит потом
+        if (!isSameChat) _chatAt = now;
+        (_shown, _shownLine, _saidAt) = (fresh, null, now);
+        Log.Write("очередь", $"№{fresh.Id} на острове, {(_model.Mode == IslandMode.Panel ? "строкой на карточке" : "на капсуле")}; ещё ждут {_waiting.Count}");
+        if (fresh.AppId == NotificationCheck.App) _settings.CheckAnswer = NotificationCheck.Shown;
+        if (_model.Mode == IslandMode.Panel)
         {
-            uint id = _waiting[0].Id;
-            _waiting.RemoveAt(0);
-            return items.First(item => item.Id == id); // за это время у него мог появиться значок
+            var said = ToPeek(fresh);
+            Panel!.ShowNote(Icons.Bell, $"{said.Title}: {said.Text}", now + SayLineTime);
+            _shownLine = Panel.Line;
         }
+        else
+        {
+            ShowPeek(ToPeek(fresh), now, fresh.Id == _awaited?.Id ? Never : IslandModel.PeekDuration);
+            _model.Update(now);
+        }
+        return _waiting.Count > 0 || _awaited is not null && _awaited.Id != fresh.Id ? now + WordTime / 2 : Never;
     }
 
     void OnNotificationsChanged()
     {
-        // Значок программы догружается чуть позже самого уведомления.
-        if (_shown is not null && _shownLine is null && _peek.Kind == PeekKind.Notification && _services.Notifications.Items.FirstOrDefault(item => item.Id == _shown.Id) is { } fresh)
-            _peek = ToPeek(_shown = fresh);
+        if (_awaited is not null && !_services.Notifications.Items.Any(item => item.Id == _awaited.Id))
+        {
+            StopAwaiting();
+            _toasts.CheckAgain();
+        }
+        if (_isOverdue && _toasts.IsOnScreen) OnToastAwaiting(); // узналось, что это всё-таки звонок
+        if (IsOnCapsule) _peek = ToPeek(_shown = Latest(_shown!));
         Refresh();
     }
+
+    /// <summary>Сайт и значок узнаются чуть позже самого уведомления. Мессенджер тем временем может его и убрать, но в истории оно остаётся.</summary>
+    AppNotification Latest(AppNotification item) =>
+        _services.Notifications.Items.FirstOrDefault(known => known.Id == item.Id) ?? _services.Notifications.History.FirstOrDefault(known => known.Id == item.Id) ?? item;
 
     static Peek ToPeek(AppNotification item)
     {
         var (title, text) = item.Title.Length > 0 ? (item.Title, item.Text) : (item.App, item.Text);
-        return new(PeekKind.Notification, title, text.Length > 0 ? text : item.App, item.Icon);
+        var (main, badge) = item.Pictures;
+        return new(PeekKind.Notification, title, text.Length > 0 ? text : item.App, main, Badge: badge);
     }
 
     void OnPowerChanged()
@@ -1055,8 +1164,12 @@ sealed class App : IDisposable
     void OpenNotification()
     {
         if (_shown is not null) _services.Notifications.Open(_shown);
-        _shown = null;
-        _model.HidePeek();
+        if (_awaited is not null && _shown?.Id == _awaited.Id)
+        {
+            _awaited = null; // на звонок отвечают уже в самой программе
+            _toasts.CheckAgain();
+        }
+        HideNotification();
     }
 
     /// <summary>В затишье возвращает системе память. Сами по себе среда .NET и Direct2D держат про запас несколько мегабайт, а вся уборка занимает около двух миллисекунд.</summary>

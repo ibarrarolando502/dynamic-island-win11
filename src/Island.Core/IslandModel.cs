@@ -128,7 +128,14 @@ public sealed class IslandModel
 
     public void ShowBattery(double now) => ShowHud(IslandMode.Battery, now + BatteryDuration);
 
-    public void ShowPeek(double now) => ShowHud(IslandMode.Peek, now + PeekDuration);
+    /// <param name="duration">Бесконечность — пока не попросят убрать: на звонок ещё не ответили.</param>
+    public void ShowPeek(double now, double duration = PeekDuration) => ShowHud(IslandMode.Peek, now + duration);
+
+    /// <summary>Сообщению нужно остаться хотя бы до этого времени. Если его уже сменила громкость, оно не вернётся.</summary>
+    public void ExtendPeek(double until)
+    {
+        if (_hud == IslandMode.Peek && CanShowPeek) _hudUntil = Math.Max(_hudUntil, until);
+    }
 
     /// <summary>Сообщение под курсором: пока его читают, оно не уйдёт.</summary>
     public bool IsReadingPeek => HoldsPeek && IsPointerOver && Mode == IslandMode.Peek;

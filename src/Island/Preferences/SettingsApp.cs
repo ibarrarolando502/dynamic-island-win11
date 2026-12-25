@@ -55,7 +55,7 @@ sealed class SettingsApp : IDisposable
     {
         _refresh = loop.CreateAlarm(Refresh);
         _cleanup = loop.CreateAlarm(_ => _retired = null);
-        (_calendar, _holidays, _notifications) = (new(_settings), new(_settings), new(_settings));
+        (_calendar, _holidays, _notifications) = (new(_settings), new(_settings), new(_settings, hasHistory: false)); // историю ведёт только сам остров
 
         var compositor = new Compositor();
         _painter = new(compositor, _window.Scale);

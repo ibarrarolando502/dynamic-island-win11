@@ -107,6 +107,26 @@ static class DemoServices
         return pixels;
     }
 
+    /// <summary>Человек по плечи на цветном фоне.</summary>
+    static Picture PaintFace(Vector3 back, Vector3 hair, Vector3 skin, Vector3 shirt, int size)
+    {
+        var pixels = new byte[size * size * 4];
+        for (int i = 0; i < size * size; i++)
+        {
+            var point = new Vector2(i % size + 0.5f, i / size + 0.5f) / size;
+            var color = back * (1.15f - 0.4f * point.Y);
+            Put(hair, new(0.5f, 0.41f), new(0.215f, 0.235f));
+            Put(shirt, new(0.5f, 1.02f), new(0.38f, 0.32f));
+            Put(skin * 0.92f, new(0.5f, 0.66f), new(0.075f, 0.13f));
+            Put(skin, new(0.5f, 0.465f), new(0.165f, 0.2f));
+            color = Vector3.Clamp(color, Vector3.Zero, Vector3.One) * 255;
+            (pixels[4 * i], pixels[4 * i + 1], pixels[4 * i + 2], pixels[4 * i + 3]) = ((byte)color.Z, (byte)color.Y, (byte)color.X, 255);
+
+            void Put(Vector3 paint, Vector2 center, Vector2 radius) => color = Vector3.Lerp(color, paint, Math.Clamp((1 - ((point - center) / radius).Length()) * radius.X * size + 0.5f, 0, 1));
+        }
+        return new Picture(pixels, size).ToCircle();
+    }
+
     sealed class Volume : IVolumeService
     {
         public float Level { get; private set; } = 0.4f;
@@ -302,24 +322,37 @@ static class DemoServices
             ("Обновления", "", "Доступна новая версия программы", default),
             ("Сообщения", "Андрей", "Готово", new(0.16f, 0.6f, 0.95f)),
         ];
+        /// <summary>У людей есть лица, а почта и магазин пишут от себя.</summary>
+        static readonly Dictionary<string, Picture> s_faces = new()
+        {
+            ["Мария"] = PaintFace(new(0.98f, 0.72f, 0.55f), new(0.36f, 0.17f, 0.1f), new(0.99f, 0.84f, 0.74f), new(0.75f, 0.25f, 0.35f), 48),
+            ["Андрей"] = PaintFace(new(0.45f, 0.68f, 0.72f), new(0.13f, 0.12f, 0.14f), new(0.93f, 0.75f, 0.62f), new(0.2f, 0.27f, 0.4f), 48),
+        };
+        readonly NotificationHistory _history = new();
         uint _count;
 
         public Notifications()
         {
             for (int i = 0; i < s_samples.Length; i++) Items = [Create(minutesAgo: 170 - 40 * i), .. Items];
+            _history.Merge(Items, DateTime.UtcNow);
+            Items = [.. Items.Take(3)]; // остальные уже прочитали
         }
 
         public NotificationAccess Access => NotificationAccess.Granted;
         public IReadOnlyList<AppNotification> Items { get; private set; } = [];
+        public IReadOnlyList<AppNotification> History => [.. _history.Items.Select(WithIcon)];
         public event Action? Changed;
         public event Action<AppNotification>? Arrived;
-        public event Action? Passed { add { } remove { } }
+        public event Action<AppNotification>? Passed { add { } remove { } }
 
         AppNotification Create(double minutesAgo)
         {
             var (app, title, text, color) = s_samples[_count % s_samples.Length];
-            return new(++_count, app, title, text, DateTime.UtcNow.AddMinutes(-minutesAgo), color == default ? null : new(Paint(color, color * 0.7f, 48), 48));
+            return WithIcon(new(++_count, app, title, text, DateTime.UtcNow.AddMinutes(-minutesAgo), null, app, Face: s_faces.GetValueOrDefault(title)));
         }
+
+        static AppNotification WithIcon(AppNotification item) =>
+            Array.Find(s_samples, sample => sample.App == item.AppId).Color is var color && color == default ? item : item with { Icon = new(Paint(color, color * 0.7f, 48), 48) };
 
         public void Receive()
         {
@@ -331,6 +364,7 @@ static class DemoServices
         void Set(IReadOnlyList<AppNotification> items)
         {
             Items = items;
+            _history.Merge(items, DateTime.UtcNow);
             Changed?.Invoke();
         }
 
@@ -338,9 +372,22 @@ static class DemoServices
         public void Disconnect() { }
         public void Reload() { }
         public void Refresh() { }
-        public void Open(AppNotification notification) => Dismiss(notification);
-        public void Dismiss(AppNotification notification) => Set([.. Items.Where(item => item.Id != notification.Id)]);
-        public void DismissAll() => Set([]);
+        public void Check() { }
+        public void Open(AppNotification notification) => Set([.. Items.Where(item => item.Id != notification.Id)]);
+
+        public void Dismiss(AppNotification notification)
+        {
+            _history.Remove(notification);
+            Open(notification);
+        }
+
+        public void DismissAll()
+        {
+            _history.Clear();
+            Set([]);
+        }
+
+        public void Flush() { }
     }
 
     sealed class Shelf : IShelfService

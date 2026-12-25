@@ -1,8 +1,8 @@
 ﻿<#
 Собирает выпуск: установщик, подписанное описание для автоматического обновления и архив. Всё ложится в свою папку, dist\v1.0.1.
     powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.0.1 -News "Что нового, одной-двумя фразами"
-Чтобы выложить его на GitHub, добавьте -Publish; для этого нужна программа gh и вход в неё (gh auth login).
-Если выкладывали руками на сайте, проверьте, увидят ли его острова: release.ps1 -Check. Эта команда ничего не собирает.
+Чтобы сразу выложить его на GitHub, добавьте -Publish; вход берётся тот же, с которым работает git push. Уже собранное выкладывают -Publish -NoBuild.
+Если выкладывали руками на сайте, проверьте, увидят ли его острова: release.ps1 -Check. Эта команда ничего не собирает и не меняет.
 
 Подпись — то, почему остров верит обновлению. Закрытый ключ создаётся при первом запуске и лежит вне проекта, в %APPDATA%\DynamicIsland-release\signing.key.
 Сохраните его копию и никому не отдавайте: без него уже поставленные острова новых версий не примут.
@@ -14,6 +14,7 @@ param(
     [string]$Output = '',
     [string]$KeyFile = (Join-Path $env:APPDATA 'DynamicIsland-release\signing.key'),
     [switch]$Publish,
+    [switch]$NoBuild,
     [switch]$Check
 )
 $ErrorActionPreference = 'Stop'
@@ -50,17 +51,22 @@ $name = "$($parts.Major).$($parts.Minor)" + $(if ($parts.Build -gt 0) { ".$($par
 if (-not $Output) { $Output = Join-Path $PSScriptRoot "dist\v$name" }
 $setup = Join-Path $Output 'DynamicIslandSetup.exe'
 $note = Join-Path $Output 'update.txt'
+$zip = Join-Path $Output "DynamicIsland-$name.zip"
 
 # Скачивает выпуск так же, как поставленные острова, без входа в GitHub, и сверяет с тем, что собрано здесь.
-function Test-Release {
+function Test-Release([int]$Attempts = 1) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) "island-check-$PID"
     New-Item -ItemType Directory $folder | Out-Null
     try {
         foreach ($pair in @($note, "$releases/latest/download/update.txt"), @($setup, "$releases/download/v$name/DynamicIslandSetup.exe")) {
-            $file = Split-Path $pair[0] -Leaf; $copy = Join-Path $folder $file
-            try { Invoke-WebRequest $pair[1] -OutFile $copy -UseBasicParsing }
-            catch { throw "Острова не найдут $file по адресу $($pair[1]). Проверьте, что файл приложен, метка написана как v$name, а выпуск не черновик и не предварительный." }
-            if ((Get-FileHash $copy).Hash -ne (Get-FileHash $pair[0]).Hash) { throw "$file на GitHub не тот, что в $Output. Приложите к выпуску оба файла из одной сборки." }
+            $file = Split-Path $pair[0] -Leaf; $copy = Join-Path $folder $file; $want = (Get-FileHash $pair[0]).Hash; $got = ''
+            for ($i = 1; $got -ne $want -and $i -le $Attempts; $i++) {
+                if ($i -gt 1) { Start-Sleep 3 } # только что выложенное GitHub отдаёт не сразу
+                $got = ''
+                try { Invoke-WebRequest $pair[1] -OutFile $copy -UseBasicParsing; $got = (Get-FileHash $copy).Hash } catch { }
+            }
+            if (-not $got) { throw "Острова не найдут $file по адресу $($pair[1]). Проверьте, что файл приложен, метка написана как v$name, а выпуск не черновик и не предварительный." }
+            if ($got -ne $want) { throw "$file на GitHub не тот, что в $Output. Приложите к выпуску оба файла из одной сборки." }
         }
         Write-Host "Выпуск $name на месте, острова его увидят."
     } finally { Remove-Item $folder -Recurse -Force -Confirm:$false }
@@ -70,15 +76,34 @@ if ($Check) {
     return
 }
 
+# Запрос к GitHub от имени автора. Вход git хранит у себя; здесь он живёт, только пока работает сценарий, и уходит только на api.github.com и uploads.github.com.
+function Invoke-GitHub([string]$Method, [string]$Address, $Body, [string]$File) {
+    $request = @{ Method = $Method; Uri = $Address; UserAgent = 'DynamicIsland-release'; UseBasicParsing = $true; Headers = @{ Authorization = "Bearer $script:login"; Accept = 'application/vnd.github+json' } }
+    if ($File) { $request += @{ InFile = $File; ContentType = 'application/octet-stream'; TimeoutSec = 1800 } }
+    elseif ($Body) { $request += @{ Body = $utf8.GetBytes((ConvertTo-Json $Body)); ContentType = 'application/json; charset=utf-8' } }
+    Invoke-RestMethod @request
+}
+
 # То, что помешало бы выложить, лучше узнать до сборки.
 if ($Publish) {
     if (-not $Repository) { throw 'Неизвестно, куда выкладывать: добавьте -Repository владелец/название.' }
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { throw 'Нет программы gh. Поставьте её: winget install GitHub.cli, потом войдите: gh auth login.' }
-    gh api "repos/$Repository/commits?per_page=1" --silent
-    if ($LASTEXITCODE -ne 0) { throw 'Репозиторий пуст или вы не вошли в gh. Выпуску нужен хотя бы один файл в репозитории, например README, и вход: gh auth login.' }
-    try { $latest = $utf8.GetString((New-Object Net.WebClient).DownloadData("$releases/latest/download/update.txt")) } catch { $latest = '' } # выпусков ещё нет
+    try { Invoke-RestMethod "https://api.github.com/repos/$Repository/commits?per_page=1" -UseBasicParsing | Out-Null }
+    catch { throw "Репозиторий $Repository пуст или недоступен. Выпуску нужен хотя бы один файл в репозитории: сначала загрузите исходники." }
+    try { $latest = $utf8.GetString((New-Object Net.WebClient).DownloadData("$releases/latest/download/update.txt")) } catch { $latest = '' } # выпусков с файлами ещё нет
+    if ($NoBuild -and $latest -and $latest -eq [IO.File]::ReadAllText($note)) { # это самое уже выложено: в прошлый раз могла не пройти только проверка
+        Test-Release -Attempts 5
+        return
+    }
     if ($latest -match '^version (\S+)' -and [Version]$Matches[1] -ge [Version]$name) { throw "На GitHub уже $($Matches[1]). Острова ставят только более новую: номер нужно увеличить, даже если тот выпуск удалён." }
+
+    $owner = $Repository.Split('/')[0]
+    $env:GCM_INTERACTIVE, $env:GIT_TERMINAL_PROMPT = 'never', '0' # иначе git открыл бы окно входа
+    # Первая строка ничего не значит: если консоль в UTF-8, PowerShell ставит перед ней невидимый знак, и git не понял бы запрос.
+    $login = (@("from=release`nprotocol=https`nhost=github.com`nusername=$owner`n" | git credential fill) -like 'password=*') -replace '^password=', '' | Select-Object -First 1
+    if (-not $login) { throw "Нет сохранённого входа в GitHub для $owner. Войдите: git credential-manager github login --username $owner --device" }
 }
+
+if (-not $NoBuild) {
 
 # Ключ
 $known = [regex]::Match([IO.File]::ReadAllText($updates), 'PublicKey = "([^"]*)"').Groups[1].Value
@@ -144,21 +169,38 @@ try {
     [IO.File]::WriteAllText($note, "${signed}signature $signature`n", $utf8)
 
     # Архив
-    $zip = Join-Path $Output "DynamicIsland-$name.zip"
     Remove-Item $zip -ErrorAction SilentlyContinue
     Compress-Archive -Path $setup, (Join-Path $PSScriptRoot 'packaging\Прочти меня.txt'), $licenses -DestinationPath $zip -CompressionLevel Optimal
 } finally { Remove-Item $work -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue }
 
-Get-Item $setup, $note, $zip | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
-Write-Host "Готово: $Output"
-Write-Host "Метка выпуска на GitHub: v$name. Приложить нужно DynamicIslandSetup.exe и update.txt, архив — по желанию."
+} # NoBuild
 
-if ($Publish) {
-    $about = [IO.Path]::GetTempFileName() # через файл: кавычки в параметрах PowerShell теряет
-    [IO.File]::WriteAllText($about, $(if ($News) { $News } else { "Версия $name" }), $utf8)
-    gh release create "v$name" $setup $note $zip --repo $Repository --title "Остров $name" --notes-file $about --latest
-    $isPublished = $LASTEXITCODE -eq 0
-    Remove-Item $about
-    if (-not $isPublished) { throw 'GitHub выпуск не принял.' }
-    Test-Release
+if (-not $NoBuild) {
+    Get-Item $setup, $note, $zip | Select-Object Name, Length | Format-Table -AutoSize | Out-String | Write-Host
+    Write-Host "Готово: $Output"
 }
+if (-not $Publish) {
+    Write-Host "Метка выпуска на GitHub: v$name. Приложить нужно DynamicIslandSetup.exe и update.txt, архив — по желанию."
+    return
+}
+
+# Выкладывается только то, что сходится само с собой: выпуск этой версии, а описание — об этом установщике.
+$lines = [IO.File]::ReadAllText($note) -split "`n"
+if ($lines[0] -ne "version $name" -or $lines[1] -ne "sha256 $((Get-FileHash $setup -Algorithm SHA256).Hash)") { throw "В $Output лежат файлы из разных сборок. Соберите выпуск заново." }
+$News = (($lines | Select-Object -Skip 2 | Where-Object { $_ -and $_ -notlike 'signature *' }) -join "`n")
+$about = "$(if ($News) { "$News`n`n" })Скачайте **DynamicIslandSetup.exe** и запустите. Windows предупредит, что программа ей незнакома: нажмите «Подробнее», потом «Выполнить в любом случае». Нужна Windows 11 22H2 или новее, x64.`n`nУ кого остров уже стоит, тот обновится сам: в течение дня или сразу, если в настройках щёлкнуть по строке с версией.`n`nФайл update.txt нужен самому острову, чтобы обновляться."
+
+$api = "https://api.github.com/repos/$Repository/releases"
+$release = @(Invoke-GitHub GET "$($api)?per_page=100") | ForEach-Object { $_ } | Where-Object { $_.tag_name -eq "v$name" } | Select-Object -First 1 # начатый в прошлый раз или созданный на сайте без файлов
+$content = @{ tag_name = "v$name"; name = "Остров $name"; body = $about }
+if ($release) { Invoke-GitHub PATCH "$api/$($release.id)" $content | Out-Null }
+else { $release = Invoke-GitHub POST $api ($content + @{ draft = $true }) }
+foreach ($file in $setup, $zip, $note) { # описание последним: увидев его, острова сразу идут за установщиком
+    $leaf = Split-Path $file -Leaf
+    Write-Host "  Прикладываю $leaf"
+    $release.assets | Where-Object { $_.name -eq $leaf } | ForEach-Object { Invoke-GitHub DELETE "$api/assets/$($_.id)" | Out-Null }
+    Invoke-GitHub POST "$($release.upload_url -replace '\{.*$', '')?name=$([Uri]::EscapeDataString($leaf))" -File $file | Out-Null
+}
+Invoke-GitHub PATCH "$api/$($release.id)" @{ draft = $false; make_latest = 'true' } | Out-Null
+try { Test-Release -Attempts 5 }
+catch { throw "Выпуск выложен, но проверка не прошла. $($_.Exception.Message) Запустите ещё раз: он только проверится." }

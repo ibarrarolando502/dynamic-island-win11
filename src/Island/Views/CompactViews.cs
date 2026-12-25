@@ -333,7 +333,9 @@ sealed class TimerDoneView : NoteView
 /// <summary>Краткое сообщение: две строки, а рядом число, ради которого оно пришло («15:58»), или значок, если числа нет.</summary>
 sealed class PeekView : View
 {
-    const float Height = 64, IconSize = 38, Inset = (Height - IconSize) / 2, FigureLeft = 24, MaxTextWidth = 320, LineHeight = 17.3f;
+    /// <summary>Сторона фотографии или значка.</summary>
+    public const float PictureSize = 38;
+    const float Height = 64, Inset = (Height - PictureSize) / 2, FigureLeft = 24, MaxTextWidth = 320, LineHeight = 17.3f;
     /// <summary>Окошка Windows рядом нет, поэтому длинное сообщение занимает до трёх строк.</summary>
     const int MaxLines = 3;
     static readonly TextStyle s_figure = TextStyle.Counter(26), s_lines = TextStyle.Caption with { IsWrapped = true };
@@ -345,7 +347,7 @@ sealed class PeekView : View
     public PeekView(Painter painter, Func<Peek> read) : base(painter, new(280, Height))
     {
         _read = read;
-        _icon = new(painter, new(Inset), IconSize, 10);
+        _icon = new(painter, new(Inset), PictureSize, 10);
         _figure = new(painter, s_figure, new(FigureLeft, 0), new(120, Height));
         _title = new(painter, TextStyle.Strong, default, new(MaxTextWidth, 20));
         _text = new(painter, s_lines, default, new(MaxTextWidth, MaxLines * LineHeight + 2));
@@ -369,9 +371,9 @@ sealed class PeekView : View
         var peek = _read();
         bool hasFigure = peek.Figure.Length > 0;
         _icon.Visual.IsVisible = !hasFigure;
-        if (!hasFigure) _icon.Set(peek.Icon, GlyphOf(peek), Palette.Fill);
+        if (!hasFigure) _icon.Set(peek.Icon, GlyphOf(peek), Palette.Fill, peek.Badge);
         _figure.Set(peek.Figure, Palette.Ink);
-        float left = hasFigure ? FigureLeft + Painter.MeasureDigits(peek.Figure, s_figure) + 16 : Inset + IconSize + 12;
+        float left = hasFigure ? FigureLeft + Painter.MeasureDigits(peek.Figure, s_figure) + 16 : Inset + PictureSize + 12;
         bool hasText = peek.Text.Length > 0;
         _title.Place(new(left, hasText ? 12 : 22));
         _text.Place(new(left, 33));
@@ -385,7 +387,7 @@ sealed class PeekView : View
             lines = Math.Clamp(layout.Lines, 1, MaxLines);
         }
         float height = Height + MathF.Round((lines - 1) * LineHeight);
-        _icon.Visual.Offset = new(Painter.Align(new(Inset, (height - IconSize) / 2)), 0);
+        _icon.Visual.Offset = new(Painter.Align(new(Inset, (height - PictureSize) / 2)), 0);
         Resize(new(left + Math.Clamp(width, 90, MaxTextWidth) + 24, height));
         return Never;
     }

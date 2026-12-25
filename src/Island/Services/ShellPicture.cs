@@ -22,7 +22,7 @@ static class ShellPicture
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(15);
 
     /// <summary>По картинке на каждое имя, в том же порядке; null, если её нет. Поток интерфейса не ждёт.</summary>
-    /// <param name="names">Пути к файлам или программы: shell:AppsFolder\ и имя программы для Windows (AUMID).</param>
+    /// <param name="names">Пути к файлам; программы: shell:AppsFolder\ и имя программы для Windows (AUMID); сайты: site: и адрес.</param>
     public static async IAsyncEnumerable<Picture?> LoadAsync(string[] names, int size)
     {
         for (int next = 0; next < names.Length;)
@@ -69,10 +69,16 @@ static class ShellPicture
     static unsafe byte[] Draw(string name, int size)
     {
         var pixels = new byte[size * size * 4];
+        if (name.StartsWith(ToastDetails.SitePrefix))
+        {
+            if (ToastDetails.DrawSite(name[ToastDetails.SitePrefix.Length..], size) is { } site) return site.Pixels;
+            name = NotificationService.EdgeItem; // своего значка у сайта нет, зато известно, какой браузер о нём пишет
+        }
         if (PInvoke.SHCreateItemFromParsingName(name, null, out IShellItemImageFactory* factory).Failed) return pixels;
         // Миниатюра программы — тот же значок, но мельче и с полями.
-        var (source, width, height) = Ask(factory, size, name.StartsWith("shell:") ? SIIGBF.SIIGBF_ICONONLY : SIIGBF.SIIGBF_RESIZETOFIT);
-        if (width == 0) return pixels;
+        bool isApp = name.StartsWith("shell:");
+        var (source, width, height) = Ask(factory, size, isApp ? SIIGBF.SIIGBF_ICONONLY : SIIGBF.SIIGBF_RESIZETOFIT);
+        if (width == 0 || isApp && source.AsSpan().SequenceEqual(BlankPage(size))) return pixels;
         // Фотография и кадр видео заполняют весь квадрат, лишнее обрезается. Поэтому они нужны крупнее: по короткой стороне.
         if (width != height && IsOpaque(source) && Math.Min(width, height) > 1 && Math.Max(width, height) < 4 * Math.Min(width, height))
         {
@@ -90,6 +96,16 @@ static class ShellPicture
                 pixels[to + 3] = (byte)alpha;
             }
         return pixels;
+    }
+
+    /// <summary>
+    /// Чистый листок. Его Windows рисует вместо значка программе, которой нет в меню «Пуск»: например, службе, от имени которой пишет Edge.
+    /// Точно такой же у файла без расширения, а этот есть в любой Windows.
+    /// </summary>
+    static unsafe byte[] BlankPage(int size)
+    {
+        string file = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+        return PInvoke.SHCreateItemFromParsingName(file, null, out IShellItemImageFactory* factory).Failed ? [] : Ask(factory, size, SIIGBF.SIIGBF_ICONONLY).Pixels;
     }
 
     static bool IsOpaque(byte[] pixels)

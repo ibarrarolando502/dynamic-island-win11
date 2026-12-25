@@ -130,9 +130,17 @@ static class Updates
         using var turn = new Mutex(false, Program.Name + ".Update");
         try { turn.WaitOne(); }
         catch (AbandonedMutexException) { } // прошлого помощника оборвали
-        try { output.Write(Fetch(isAsked) is { } version ? $"ready {Installer.Name(version)}" : "none"); }
-        catch (InvalidDataException) { output.Write("broken"); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { output.Write("failed"); }
+        Log.Start("помощник");
+        string answer;
+        try { answer = Fetch(isAsked) is { } version ? $"ready {Installer.Name(version)}" : "none"; }
+        catch (InvalidDataException) { answer = "broken"; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Write("обновление", $"{Log.Describe(e)}");
+            answer = "failed";
+        }
+        Log.Write("обновление", $"стоит {Installer.Version}, ответ: {answer}");
+        output.Write(answer);
         turn.ReleaseMutex();
     }
 

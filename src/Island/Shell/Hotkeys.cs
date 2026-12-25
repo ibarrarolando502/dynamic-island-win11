@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using Island.Core.Keys;
+using Island.Interop;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
@@ -31,6 +33,7 @@ sealed class Hotkeys(nint window) : IDisposable
         bool isRepeated = action is IslandAction.VolumeUp or IslandAction.VolumeDown or IslandAction.BrightnessUp or IslandAction.BrightnessDown;
         var modifiers = (HOT_KEY_MODIFIERS)combo.Modifiers | (isRepeated ? 0 : HOT_KEY_MODIFIERS.MOD_NOREPEAT);
         if (PInvoke.RegisterHotKey((HWND)window, id, modifiers, (uint)combo.Key)) _taken.Add(id);
+        else Log.Write("клавиши", $"{action}: сочетание держит другая программа, ошибка {Marshal.GetLastPInvokeError()}");
     }
 
     public void Release()

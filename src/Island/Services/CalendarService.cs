@@ -173,7 +173,7 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     }
 
     /// <summary>Сразу, а не в фоне: окно настроек могут закрыть в следующий же миг, и ссылка пропала бы.</summary>
-    void Remember(Feed feed) => _settings.Calendar = Crypt(Encoding.UTF8.GetBytes(feed.Link!.AbsoluteUri), isProtecting: true);
+    void Remember(Feed feed) => _settings.Calendar = Secret.Protect(Encoding.UTF8.GetBytes(feed.Link!.AbsoluteUri));
 
     unsafe void Open(Feed feed)
     {
@@ -283,23 +283,6 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     static unsafe void OnNetwork(void* context, NL_NETWORK_CONNECTIVITY_HINT hint) =>
         s_instance?._ui.Post(static _ => s_instance?.NetworkChanged(), null);
 
-    /// <summary>Шифрует и расшифровывает средствами Windows; прочесть такое сможет только этот же пользователь.</summary>
-    /// <returns>null, если Windows отказалась.</returns>
-    static unsafe byte[]? Crypt(byte[] data, bool isProtecting)
-    {
-        fixed (byte* bytes = data)
-        {
-            CRYPT_INTEGER_BLOB input = new() { cbData = (uint)data.Length, pbData = bytes }, output;
-            bool isDone = isProtecting
-                ? PInvoke.CryptProtectData(&input, default, null, null, null, PInvoke.CRYPTPROTECT_UI_FORBIDDEN, &output)
-                : PInvoke.CryptUnprotectData(&input, null, null, null, null, PInvoke.CRYPTPROTECT_UI_FORBIDDEN, &output);
-            if (!isDone) return null;
-            byte[] result = new ReadOnlySpan<byte>(output.pbData, (int)output.cbData).ToArray();
-            PInvoke.LocalFree((HLOCAL)(nint)output.pbData);
-            return result;
-        }
-    }
-
     /// <summary>
     /// Подключённый календарь. Поля меняет только фоновое чтение, а оно у каждого календаря одно; <see cref="IsBusy"/> принадлежит потоку интерфейса.
     /// <see cref="File"/> спрашивают и другие потоки: заменяется он только целиком.
@@ -319,7 +302,7 @@ internal sealed class CalendarService : ICalendarService, IDisposable
 
         public void Read(bool isAsking)
         {
-            Link ??= Crypt(Secret!, isProtecting: false) is { } link ? ParseLink(Encoding.UTF8.GetString(link)) : null;
+            Link ??= Services.Secret.Unprotect(Secret!) is { } link ? ParseLink(Encoding.UTF8.GetString(link)) : null;
             if (Link is null) return;
             if (isAsking) Problem = Ask(Link);
             Events = _file?.Events(WindowsLook.Now) ?? [];

@@ -142,9 +142,18 @@ public enum NotificationAccess
 
 /// <param name="Text">Все строки, кроме заголовка, через пробел.</param>
 /// <param name="Time">Всемирное время: часовой пояс могут сменить, пока уведомление лежит.</param>
-/// <param name="Icon">Значок программы; null, если его нет или он ещё не загружен (тогда следом придёт Changed).</param>
+/// <param name="Id">Номер в центре уведомлений Windows; 0, если его там уже нет.</param>
+/// <param name="Icon">Значок сайта или программы; null, если его нет или он ещё не загружен (тогда следом придёт Changed).</param>
 /// <param name="AppId">Имя программы для Windows (AUMID).</param>
-public sealed record AppNotification(uint Id, string App, string Title, string Text, DateTime Time, Picture? Icon, string AppId = "");
+/// <param name="Link">Сайт, от имени которого прислал уведомление браузер; пусто, если это обычная программа.</param>
+/// <param name="Face">Картинка отправителя, круглая, если это фотография; null, если программа её не приложила.</param>
+/// <param name="IsWaiting">Висит, пока на него не ответят: звонок, будильник, напоминание.</param>
+/// <param name="IsReady">Картинки уже нашли или убедились, что их нет: показывать можно сразу.</param>
+public sealed record AppNotification(uint Id, string App, string Title, string Text, DateTime Time, Picture? Icon, string AppId = "", string Link = "", Picture? Face = null, bool IsWaiting = false, bool IsReady = true)
+{
+    /// <summary>Что нарисовать: лицо отправителя, а в его углу значок того, откуда он пишет. Лица нет — один значок.</summary>
+    public (Picture? Main, Picture? Badge) Pictures => Face is null || Icon is not null && Icon.LooksLike(Face) ? (Icon, null) : (Face, Icon);
+}
 
 public interface INotificationService
 {
@@ -152,13 +161,18 @@ public interface INotificationService
 
     /// <summary>То, что лежит в центре уведомлений Windows, новые сначала.</summary>
     IReadOnlyList<AppNotification> Items { get; }
+    /// <summary>Последние уведомления, в том числе прочитанные и уже убранные оттуда; новые сначала.</summary>
+    IReadOnlyList<AppNotification> History { get; }
     event Action? Changed;
 
-    /// <summary>Только что пришло новое. Для уже лежащих при запуске и в режиме «не беспокоить» не вызывается.</summary>
+    /// <summary>Только что пришло новое. Для уже лежащих при запуске не вызывается.</summary>
     event Action<AppNotification>? Arrived;
 
-    /// <summary>Пришло новое, но включено «не беспокоить»: остров о нём молчит, а показывать ли его, решает сама Windows.</summary>
-    event Action? Passed;
+    /// <summary>Пришло новое, но включено «не беспокоить». Важное Windows показывает и тогда, а остальное молча кладёт в центр уведомлений.</summary>
+    event Action<AppNotification>? Passed;
+
+    /// <summary>Окошко Windows уже на экране, а сигнала о новом могло и не быть: проверяет сама.</summary>
+    void Check();
 
     /// <summary>Делает следующий шаг к доступу: подключает уведомления, запрашивает разрешение или открывает параметры Windows.</summary>
     void RequestAccess();
@@ -173,11 +187,16 @@ public interface INotificationService
     void Refresh();
 
     /// <summary>
-    /// Открывает уведомление и убирает его. Окошка Windows уже нет — открывает программу, которая его прислала, а если и её открыть нечем, центр уведомлений Windows.
+    /// Открывает уведомление и убирает его из центра уведомлений. Окошка Windows уже нет — открывает сайт или программу, которые его прислали,
+    /// а если и её открыть нечем, центр уведомлений Windows. В истории оно остаётся.
     /// </summary>
     void Open(AppNotification notification);
+    /// <summary>Убирает и из истории, и из центра уведомлений Windows.</summary>
     void Dismiss(AppNotification notification);
     void DismissAll();
+
+    /// <summary>Записывает историю сейчас же: Windows завершает работу.</summary>
+    void Flush();
 }
 
 /// <param name="Icon">Миниатюра или значок; null, пока не загружен.</param>

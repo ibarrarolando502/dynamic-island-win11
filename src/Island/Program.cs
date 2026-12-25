@@ -26,6 +26,12 @@ static class Program
             return;
         }
 
+        if (args is [ToastDetails.Argument, var side, .. var ids])
+        {
+            ToastDetails.Serve(side, ids);
+            return;
+        }
+
         if (args is [ToastPress.Argument, var title])
         {
             ToastPress.Serve(title);
@@ -94,6 +100,7 @@ static class Program
             File.AppendAllText(Path.Combine(folder, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {error}\n\n");
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Log.Write("падение", $"{error.GetType().Name}, подробности в crash.log");
 
         if (!s_isIsland) return;
         LevelWindow.Restore(); // иначе громкость не показывал бы уже никто

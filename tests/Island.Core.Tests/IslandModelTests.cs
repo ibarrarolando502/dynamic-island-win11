@@ -510,6 +510,29 @@ public class IslandModelTests
     }
 
     [Fact]
+    public void PeekCanBeAskedToStayButNeverPushesOutTheVolume()
+    {
+        var model = new IslandModel();
+        model.ShowPeek(0);
+        model.ExtendPeek(9);
+        Assert.Equal(IslandMode.Peek, model.Update(8.9));
+        Assert.Equal(IslandMode.Rest, model.Update(9));
+
+        model.ShowPeek(10, double.PositiveInfinity); // на звонок ещё не ответили
+        model.ExtendPeek(19);
+        Assert.Equal(IslandMode.Peek, model.Update(100));
+
+        model.ShowVolume(101);
+        model.ExtendPeek(109);
+        Assert.Equal(IslandMode.Volume, model.Update(101));
+        Assert.Equal(IslandMode.Rest, model.Update(103));
+
+        model.ShowPeek(110);
+        model.HidePeek();
+        Assert.Equal(IslandMode.Rest, model.Update(110));
+    }
+
+    [Fact]
     public void ThereIsRoomForPeekOnlyOnACollapsedVisibleIsland()
     {
         var model = new IslandModel();

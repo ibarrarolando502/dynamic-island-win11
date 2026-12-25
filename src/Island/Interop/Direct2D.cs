@@ -76,6 +76,15 @@ readonly unsafe struct DrawingContext(nint context)
         RawCom.Release(ref brush);
     }
 
+    /// <summary>Вырезает круг: под ним снова прозрачно. Край сглажен.</summary>
+    public void Erase(Vector2 center, float radius)
+    {
+        const int copy = 1, over = 0; // D2D1_PRIMITIVE_BLEND
+        ((delegate* unmanaged<nint, int, void>)RawCom.Table(context)[78])(context, copy); // SetPrimitiveBlend
+        FillRoundedRectangle(center - new Vector2(radius), new(2 * radius), radius, default);
+        ((delegate* unmanaged<nint, int, void>)RawCom.Table(context)[78])(context, over);
+    }
+
     /// <summary>Растягивает BGRA с умноженной альфой на прямоугольник.</summary>
     public void DrawPixels(ReadOnlySpan<byte> pixels, int width, int height, Vector2 position, Vector2 size)
     {

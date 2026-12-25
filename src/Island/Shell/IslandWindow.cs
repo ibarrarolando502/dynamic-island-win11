@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Island.Core;
+using Island.Interop;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Gdi;
@@ -169,6 +170,8 @@ sealed unsafe class IslandWindow : IDisposable
     public event Action<int>? HotkeyPressed;
     /// <summary>Систему просят закрыть программу: например, taskkill без /F.</summary>
     public event Action? CloseRequested;
+    /// <summary>Windows завершает работу и ждать больше не будет.</summary>
+    public event Action? SessionEnding;
 
     /// <summary>Остров переехал на другой экран или сменился масштаб.</summary>
     public event Action? Moved;
@@ -189,6 +192,7 @@ sealed unsafe class IslandWindow : IDisposable
         (Monitor, Scale) = ((nint)monitor.Value, dpi / 96f);
         var area = info.rcMonitor;
         Screen = Rectangle.FromLTRB(area.left, area.top, area.right, area.bottom);
+        Log.Write("экран", $"{Screen.Width}×{Screen.Height}, масштаб {Scale:0.##}");
         int width = (int)MathF.Ceiling(Size.X * Scale), height = (int)MathF.Ceiling(Size.Y * Scale);
         _origin = new(area.left + (area.right - area.left - width) / 2, area.top - (int)MathF.Round(Lift * Scale));
         foreach (var window in (ReadOnlySpan<HWND>)[_visual, _input])
@@ -290,6 +294,10 @@ sealed unsafe class IslandWindow : IDisposable
 
             case PInvoke.WM_CLOSE:
                 CloseRequested?.Invoke();
+                return new LRESULT(0);
+
+            case PInvoke.WM_ENDSESSION:
+                if (w.Value != 0) SessionEnding?.Invoke();
                 return new LRESULT(0);
 
             case PInvoke.WM_MOUSEMOVE:
