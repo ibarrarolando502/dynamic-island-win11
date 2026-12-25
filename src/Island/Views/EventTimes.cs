@@ -1,0 +1,40 @@
+using Island.Core;
+using Island.Services;
+
+namespace Island.Views;
+
+/// <summary>Когда событие, двумя строками. Первая — главное: часы, а у событий без часов день. Вторая уточняет.</summary>
+static class EventTimes
+{
+    /// <summary>В списке ближайших: «15:58–16:28», а под ними «Сегодня».</summary>
+    public static (string Main, string Detail) Coming(CalendarEvent item, bool isRunning, DateTime now)
+    {
+        var day = item.Start.Date > now.Date ? item.Start.Date : now.Date;
+        string when = isRunning ? "Сейчас" : (day - now.Date).Days switch { 0 => "Сегодня", 1 => "Завтра", _ => WindowsLook.Date(day, isShort: true) };
+        var lastDay = item.End > item.Start ? item.End.AddTicks(-1).Date : item.Start.Date;
+        string lastDate = WindowsLook.Day(lastDay);
+        if (item.IsAllDay) return (when, lastDay > item.Start.Date ? $"до {lastDate}" : "весь день");
+        // Ночь считается продолжением дня, а у более долгих событий важнее дата.
+        if (IsLong(item)) return (when, isRunning ? $"до {lastDate}" : $"{WindowsLook.Time(item.Start)}–{lastDate}");
+        return (Hours(item.Start, item.End), when);
+    }
+
+    /// <summary>День уже назван в заголовке, поэтому здесь только часы.</summary>
+    public static (string Main, string Detail) OnDay(CalendarEvent item, DateTime day)
+    {
+        if (!item.IsAllDay && !IsLong(item) && item.Start >= day) return (Hours(item.Start, item.End), "");
+        var lastDay = item.End > item.Start ? item.End.AddTicks(-1).Date : item.Start.Date;
+        bool isNight = !item.IsAllDay && !IsLong(item); // ночь считается продолжением дня
+        string until = lastDay > day && !isNight ? $"до {WindowsLook.Day(lastDay)}" : item.IsAllDay || item.End <= item.Start ? "" : $"до {WindowsLook.Time(item.End)}";
+        return (item.IsAllDay || item.Start <= day && item.End >= day.AddDays(1) ? "Весь день" : item.Start < day ? "С полуночи" : WindowsLook.Time(item.Start), until);
+    }
+
+    /// <summary>То же одной фразой: «Сегодня 15:58–16:28», «Завтра весь день».</summary>
+    public static string Sentence((string Main, string Detail) when, bool hasDay) =>
+        when.Detail.Length == 0 ? when.Main : hasDay && char.IsAsciiDigit(when.Main[0]) ? $"{when.Detail} {when.Main}" : $"{when.Main} {when.Detail}";
+
+    /// <summary>«15:58–16:28» или «15:58», если у события нет длительности.</summary>
+    public static string Hours(DateTime start, DateTime end) => end > start ? $"{WindowsLook.Time(start)}–{WindowsLook.Time(end)}" : WindowsLook.Time(start);
+
+    static bool IsLong(CalendarEvent item) => item.End - item.Start >= TimeSpan.FromDays(1);
+}

@@ -1,0 +1,1141 @@
+using System.Numerics;
+using Island.Core;
+using Island.Core.Calendars;
+using Island.Core.Files;
+using Island.Core.Keys;
+using Island.Interop;
+using Island.Rendering;
+using Island.Services;
+using Island.Settings;
+using Island.Shell;
+using Island.Views;
+using Windows.UI.Composition;
+using Windows.UI.Composition.Desktop;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
+
+namespace Island;
+
+/// <summary>Связывает службы, логику и экран. Любое событие сводится к одному: пересчитать режим и обновить содержимое.</summary>
+sealed class App : IDisposable
+{
+    /// <summary>Больше шагов в секунду визуализатору не нужно: звук приходит сотней порций, а 360 шагов заняли бы у DWM пятую часть ядра.</summary>
+    const double MaxBarsRate = 120;
+    /// <summary>Столько секунд курсор должен пробыть над островом, чтобы панель стоило собрать заранее.</summary>
+    const double PrepareDelay = 0.06;
+    /// <summary>Столько секунд без событий считаются затишьем, в котором можно убрать мусор.</summary>
+    const double CalmDelay = 2;
+    /// <summary>Как часто убирать, если затишья нет: играет музыка, идёт отсчёт, раскрыта панель.</summary>
+    const double BusyCleanup = 300;
+    /// <summary>Столько секунд свёрнутый остров помнит свою карточку: курсор мог соскользнуть случайно.</summary>
+    const double CardMemory = 10;
+    /// <summary>Если столько секунд после напоминания к компьютеру никто не прикасался, его никто и не видел.</summary>
+    const double Absence = 30;
+    /// <summary>А если не прикасались уже столько секунд до него, за компьютером, скорее всего, пусто.</summary>
+    const double Emptiness = 120;
+    /// <summary>Раскрытую карточку, к которой столько секунд не прикасались, напоминание закрывает. Недописанная фраза её дождётся.</summary>
+    const double Abandoned = 15;
+    /// <summary>На столько меняют громкость и яркость одним нажатием; у громкости шаг такой же, как у самой Windows.</summary>
+    const float VolumeStep = 0.02f, BrightnessStep = 0.05f;
+    /// <summary>Рука дрожит: ближе этого нажатие на стопку файлов остаётся щелчком.</summary>
+    const float DragDistance = 5;
+    /// <summary>Столько секунд остров не прячется за край после того, как на него положили файлы: видно, куда они легли.</summary>
+    const double KeptTime = 2.5;
+    /// <summary>Столько секунд остров обходится без своих клавиш, пока в настройках выбирают новые. Если окно настроек за это время пропало, он берёт их обратно сам.</summary>
+    const double KeysAbsence = 60;
+    /// <summary>Столько секунд уведомление точно видно, если за ним уже ждёт следующее. На раскрытой карточке это одна строка, и её читают дольше.</summary>
+    const double SayTime = 2.5, SayLineTime = 4;
+    /// <summary>Больше этого в очереди не ждёт: остальные найдутся в центре уведомлений.</summary>
+    const int MaxWaiting = 6;
+    /// <summary>Под курсором уведомление остаётся, но если мышь столько секунд никто не трогал, его уже не читают: она просто лежит.</summary>
+    const double ReadingTime = 30;
+    /// <summary>Остров обновился, пока никого не было: через столько секунд проверить ещё раз, не вернулся ли кто.</summary>
+    const double NewsDelay = 20;
+    /// <summary>Столько секунд после запуска остров висит сам по себе, прежде чем начать с подсказок.</summary>
+    const double GreetDelay = 1.2;
+    /// <summary>Через столько секунд яркость монитора спрашивают заново: её могли поменять кнопками на нём самом, а он об этом не сообщает.</summary>
+    const double BrightnessMemory = 60;
+    const double Never = double.PositiveInfinity;
+
+    readonly MessageLoop _loop;
+    readonly IslandServices _services;
+    readonly AppSettings _settings = new();
+    readonly bool _isDemo;
+
+    readonly IslandModel _model = new();
+    readonly Countdown _timer = new();
+    readonly TextEditor _phrase = new();
+    readonly Reminders _reminders;
+    readonly MessageLoop.Alarm _refresh, _prepare, _spectrum, _cleanup, _presence, _retake, _hideAgain, _idle, _greet;
+
+    readonly IslandWindow _window;
+    readonly FileDropTarget _drop;
+    readonly DragWatcher _drags;
+    readonly ToastWindow _toasts;
+    readonly Updater? _updater;
+    readonly TrayIcon _tray;
+    readonly Hotkeys _keys;
+    readonly ScreenStrip _strip;
+    readonly WindowWatcher _windows;
+
+    readonly Painter _painter;
+    readonly ContainerVisual _root;
+    readonly DesktopWindowTarget _target; // без этой ссылки сборщик мусора уберёт обёртку и остров исчезнет с экрана
+    readonly Dictionary<IslandMode, View> _views = [];
+    readonly float[] _levels = new float[Equalizer.Bars];
+    Stage _stage;
+    object? _retired; // прежняя картинка до ближайшей уборки, см. CreateStage
+    PowerStatus? _power;
+    Peek _peek = new(PeekKind.Notification, "", "");
+    AppNotification? _shown; // уведомление, которое сейчас видно
+    int? _shownLine; // на какой строке карточки; null — на самой капсуле
+    readonly List<AppNotification> _waiting = []; // а эти ждут своей очереди
+    double _saidAt = double.NegativeInfinity, _lineUntil = double.NegativeInfinity; // когда его показали; до какого времени занята строка на карточке
+    bool _showsNotifications;
+    CardKind _lastCard;
+    Vector2? _filesPressedAt; // нажали на стопку файлов: сейчас её либо потянут, либо отпустят
+    double _panelClosedAt = double.NegativeInfinity, _slippedAt = double.NegativeInfinity, _barsStep, _barsDue;
+    bool _isCalled; // раскрытую карточку открыли клавишей, а не мышью
+    bool _isHiddenByUser, _isListening, _isDropping;
+    bool _isGreeting; // остров ещё не рассказал о себе, а показаться ему пока негде
+    bool _isAwaited, _isNearDrag, _isForeignDrag; // что-то тащат и остров вышел навстречу; файлы уже рядом с ним; ждать больше нечего: это не файлы или их уже положили
+    double _keptUntil = double.NegativeInfinity; // положенные файлы ещё немного видно
+    bool _isUrgent; // остров вышел поверх полноэкранной программы: напоминает, показывает громкость или его позвали клавишей
+    /// <summary>Напоминания, которые могли прозвучать в пустой комнате или под экраном входа. Видели их, только если к компьютеру прикоснулись не позже Until.</summary>
+    readonly List<(CalendarEvent Event, double At, double Until)> _said = [];
+    readonly List<CalendarEvent> _repeated = [];
+    Placement _placement;
+
+    public App(MessageLoop loop, IslandServices services, bool isDemo)
+    {
+        (_loop, _services, _isDemo) = (loop, services, isDemo);
+        _refresh = loop.CreateAlarm(Refresh);
+        _prepare = loop.CreateAlarm(PreparePanel);
+        _spectrum = loop.CreateAlarm(UpdateSpectrum);
+        _cleanup = loop.CreateAlarm(_ => CleanUp());
+        _presence = loop.CreateAlarm(CheckPresence);
+        _retake = loop.CreateAlarm(_ => TakeKeys());
+        _hideAgain = loop.CreateAlarm(HideAgain);
+        _idle = loop.CreateAlarm(CloseIdleCard);
+        _greet = loop.CreateAlarm(Greet);
+
+        // О своих событиях остров напоминает и после перезапуска: компьютер могли включить уже после их начала.
+        var time = WindowsLook.Now;
+        _reminders = new(!isDemo && _settings.RemindedAt is { } mark && mark < time ? mark : time);
+
+        _window = new(Stage.WindowSize);
+        var compositor = new Compositor();
+        _painter = new(compositor, _window.Scale);
+        _root = compositor.CreateContainerVisual();
+        _target = CompositionInterop.CreateWindowTarget(compositor, _window.Hwnd);
+        _target.Root = _root;
+        _stage = CreateStage();
+
+        _window.PointerMoved += point =>
+        {
+            if (_isDropping) OnFilesLeft(); // пока тащат файлы, обычных движений мыши нет: значит, программа, из которой их тащили, пропала
+            OnPointerMoved(point);
+        };
+        _window.PointerPressed += OnPointerPressed;
+        _window.PointerReleased += OnPointerReleased;
+        _window.PointerLeft += OnPointerLeft;
+        _window.Scrolled += OnScrolled;
+        _window.RightClicked += OnRightClicked;
+        _window.HotkeyPressed += id => Run(Hotkeys.ActionOf(id));
+        _window.Typed += letter =>
+        {
+            Panel?.Type(letter);
+            Refresh();
+        };
+        _window.KeyPressed += key =>
+        {
+            if (Panel?.Press(key) != true && key == VIRTUAL_KEY.VK_ESCAPE) CloseCard();
+            Refresh();
+        };
+        _window.KeyboardLost += () =>
+        {
+            _model.Close(); // щёлкнули в другое окно; недописанное событие дождётся
+            Refresh();
+        };
+        _window.Moved += OnWindowMoved;
+        _window.CloseRequested += loop.Quit;
+        _window.SettingsChanged += OnSettingsChanged;
+        _window.WorkAreaChanged += () => _cleanup.Due = Clock.Now + CalmDelay; // уборка заодно проверит полосу
+
+        (_drags, _drop) = (new(), new(_window.InputHwnd));
+        _drop.Moved += OnFilesMoved;
+        _drop.Left += OnFilesLeft;
+        _drop.Dropped += OnFilesDropped;
+        _drop.Refused += () =>
+        {
+            _isForeignDrag = _drags.IsDragging; // остров только мешал бы бросить это туда, куда несли
+            UpdateDrag(isNear: false);
+        };
+        _drags.Moved += OnDragMoved;
+        _drags.Ended += () =>
+        {
+            _isForeignDrag = false;
+            UpdateDrag(isNear: false);
+        };
+
+        _keys = new(_window.InputHwnd);
+        _tray = new(loop, CreateMenu);
+        _tray.Clicked += services.Actions.OpenSettings;
+        _tray.Signaled += OnSignal;
+        _strip = new(_window.Hwnd);
+        _tray.ExplorerRestarted += () =>
+        {
+            _strip.Restore();
+            HideLevelWindow();
+        };
+
+        _toasts = new(loop);
+        _windows = new();
+        _windows.Changed += Refresh;
+        _windows.ForegroundChanged += _window.BringToTop;
+
+        _power = services.Power.Status;
+        services.Media.Changed += Refresh;
+        services.Microphone.Changed += Refresh;
+        services.Devices.Changed += OnSoundDeviceChanged;
+        services.Volume.Changed += () =>
+        {
+            ShowLevel(IslandMode.Volume);
+            Refresh();
+        };
+        services.Brightness.Loaded += OnBrightnessLoaded;
+        services.Brightness.Changed += () =>
+        {
+            ShowLevel(IslandMode.Brightness);
+            Refresh();
+        };
+        services.Power.Changed += OnPowerChanged;
+        services.Power.ScreenTurnedOff += () =>
+        {
+            _model.Close(); // за погасшим экраном DWM пружин не считает, и раскрытая карточка копила бы их в памяти
+            Refresh();
+        };
+        services.Calendar.Changed += () =>
+        {
+            Remember(); // только что записанное на уже прошедшее время напоминания не просит
+            Refresh();
+        };
+        services.Holidays.Changed += Refresh;
+        services.Shelf.Changed += () =>
+        {
+            (Panel?.Card as FilesCard)?.Settle();
+            Refresh();
+        };
+        services.Jobs.Changed += OnJobChanged;
+        services.Notifications.Changed += OnNotificationsChanged;
+        services.Notifications.Arrived += OnNotificationArrived;
+        services.Notifications.Passed += _toasts.Pass;
+
+        ApplySettings();
+        if (isDemo) return;
+        if (!_settings.HasSeenTips || _settings.Version != Setup.Installer.Version) _greet.Due = Clock.Now + GreetDelay;
+        _updater = new(loop, _settings, IsCalm);
+        Task.Run(Setup.Updates.Forget);
+    }
+
+    /// <summary>Сюда приводит любое событие. Будильник зовёт сразу второй вариант: ход времени затишья не нарушает.</summary>
+    void Refresh()
+    {
+        Refresh(Clock.Now);
+        _cleanup.Due = Clock.Now + CalmDelay;
+    }
+
+    void Refresh(double now)
+    {
+        if (_timer.TryFinish(now)) OnTimeUp(now);
+        var media = _services.Media.Current;
+        _model.SetMedia(media is not null, media is { IsPlaying: true }, now);
+        _model.SetTimer(_timer.IsActive);
+        _model.SetJob(_services.Jobs.Current is { State: FileJobState.Running });
+        bool isHidden = _isHiddenByUser || (_windows.IsFullscreen && _settings.HideInFullscreen);
+        _model.SetHidden(isHidden && !_isUrgent);
+        _model.SetCovered(_windows.IsCovered);
+
+        var before = _model.Mode;
+        _model.HoldsPeek = CanHoldPeek(now);
+        _model.Update(now);
+        bool hasMore = _waiting.Count > 0 && _model.Mode is not (IslandMode.TimerDone or IslandMode.Drop); // пришло, пока он был поверх фильма: окошка Windows уже нет
+        if (_isUrgent && !hasMore && _model.Mode is not (IslandMode.Peek or IslandMode.Panel or IslandMode.Volume or IslandMode.Brightness))
+        {
+            _isUrgent = false;
+            _model.SetHidden(isHidden);
+            _model.Update(now);
+        }
+        if (before == IslandMode.TimerDone && _model.Mode != before) AlarmSound.Stop(); // раньше напоминания: оно ждало конца сигнала, и его собственный звук обрывать нельзя
+        double nextReminder = Math.Min(Remind(now), Announce(now, isOpening: before != IslandMode.Panel));
+        var mode = _model.Mode;
+        double next = Math.Min(Math.Min(_model.NextChange, nextReminder), _timer.FinishAt);
+
+        if (mode != IslandMode.Hidden && !_window.IsVisible) _stage.Appear();
+        _window.Show(mode != IslandMode.Hidden);
+
+        // Спрятанный остров тем временем сворачивается, чтобы не вернуться со старым содержимым.
+        var view = ViewFor(mode == IslandMode.Hidden ? IslandMode.Rest : mode);
+        if (before != mode)
+        {
+            if (before == IslandMode.Panel)
+            {
+                Panel!.Close();
+                _window.ReturnKeyboard();
+                (_lastCard, _panelClosedAt, _slippedAt) = (Panel.Current, now, _isCalled ? double.NegativeInfinity : now);
+                _isCalled = false;
+            }
+            if (view is PanelView opened)
+            {
+                opened.Open(_called ?? CardFor(before, now), now);
+                if (before == IslandMode.Peek && _peek.Kind == PeekKind.Reminder && opened.Card is CalendarCard calendar) // карточка могла запомнить совсем другой день
+                {
+                    if (_peek.Day is { } day) calendar.Choose(day, isAnimated: false);
+                    else calendar.Reset(isAnimated: false);
+                }
+            }
+            (view as TimerDoneView)?.Ring();
+        }
+        _called = null;
+        if (_isGreeting && mode != IslandMode.Hidden) (_isGreeting, _greet.Due) = (false, now + GreetDelay);
+        view.Equalizer?.SetLevels(_levels); // с прошлого показа там остались старые полосы
+        double viewNext = view.Update(now);
+        if (mode != IslandMode.Hidden && !_model.IsTucked) next = Math.Min(next, viewNext); // часам, которых не видно, незачем просыпаться каждую минуту
+        bool isMoving = _stage.Show(view, _model.IsPointerOver, now);
+        if (mode != IslandMode.Hidden) isMoving |= _stage.Tuck(_model.IsTucked, _model.IsPointerOver, _window.Lift, now);
+        if (isMoving) UpdateHitShape();
+        _window.LetsClicksThrough = _model.LetsClicksThrough;
+        // Окошко Windows не нужно, только пока уведомления и правда показывает остров: ему дали их читать, и сам он на экране.
+        _toasts.IsHiding = !_isDemo && _showsNotifications && mode != IslandMode.Hidden && _services.Notifications.Access == NotificationAccess.Granted;
+        if (IsMusicVisible) StartSpectrum(now);
+        _refresh.Due = next;
+        // Идущий таймер обновляет остров каждую секунду. Откладывай он уборку, она не наступила бы до самого его конца.
+        if (before != mode || next > now + CalmDelay) _cleanup.Due = now + CalmDelay;
+    }
+
+    /// <summary>Карточка продолжает то, что было на острове: музыка раскрывается плеером, отсчёт — таймером, часы — календарём.</summary>
+    CardKind CardFor(IslandMode before, double now) => before switch
+    {
+        IslandMode.Peek when _peek.Card is { } card => card,
+        IslandMode.TimerDone => CardKind.Timer,
+        IslandMode.Job => CardKind.Files,
+        _ when now - _slippedAt < CardMemory && _lastCard is not (CardKind.Files or CardKind.Notifications or CardKind.Favorites or CardKind.Tips) => _lastCard, // курсор соскользнул и вернулся. А файлы открывает только щелчок по их стопке: наводят курсор на плеер или часы
+        IslandMode.Timer => CardKind.Timer,
+        IslandMode.Media => CardKind.Player,
+        _ => _services.Media.Current is { IsPlaying: true } ? CardKind.Player : CardKind.Calendar,
+    };
+
+    CardKind? _called; // карточка, которую сейчас открывают клавишей или щелчком по своему месту
+
+    // ---- Клавиши ----
+
+    /// <summary>Делает то, на что назначено сочетание. Работает из любой программы, даже поверх полноэкранной.</summary>
+    void Run(IslandAction action)
+    {
+        double now = Clock.Now;
+        switch (action)
+        {
+            case IslandAction.Player: Toggle(CardKind.Player, now); break;
+            case IslandAction.Calendar: Toggle(CardKind.Calendar, now); break;
+            case IslandAction.Timer: Toggle(CardKind.Timer, now); break;
+            case IslandAction.Files: Toggle(CardKind.Files, now); break;
+            case IslandAction.System: Toggle(CardKind.System, now); break;
+            case IslandAction.Notifications: Toggle(CardKind.Notifications, now); break;
+            case IslandAction.Favorites: Toggle(CardKind.Favorites, now); break;
+            case IslandAction.NewEvent:
+                Open(CardKind.Calendar, now);
+                (Panel?.Card as CalendarCard)?.BeginEvent();
+                break;
+            case IslandAction.PlayPause: _services.Media.TogglePlayPause(); break;
+            case IslandAction.NextTrack: _services.Media.Next(); break;
+            case IslandAction.PreviousTrack: _services.Media.Previous(); break;
+            case IslandAction.VolumeUp: ChangeVolume(1); break;
+            case IslandAction.VolumeDown: ChangeVolume(-1); break;
+            case IslandAction.Mute:
+                _services.Volume.ToggleMute();
+                break;
+            case IslandAction.SoundDevice:
+                _devicesAsked++;
+                _services.Devices.Next();
+                break;
+            case IslandAction.Microphone: ToggleMicrophone(); break;
+            case IslandAction.BrightnessUp: ChangeBrightness(1); break;
+            case IslandAction.BrightnessDown: ChangeBrightness(-1); break;
+            case IslandAction.ToggleIsland: SetHiddenByUser(!_isHiddenByUser); break;
+        }
+        Refresh();
+    }
+
+    /// <summary>Та же клавиша второй раз закрывает карточку.</summary>
+    void Toggle(CardKind card, double now)
+    {
+        if (_model.Mode == IslandMode.Panel && Panel!.Current == card) CloseCard();
+        else Open(card, now);
+    }
+
+    void Open(CardKind card, double now)
+    {
+        if (_isHiddenByUser) SetHiddenByUser(false);
+        ShowOverFullscreen(now);
+        _isCalled = true;
+        if (_model.Mode == IslandMode.Panel) Panel!.Show(card, now);
+        else _called = card;
+        _model.OpenByKey(now, card == CardKind.Tips ? 60 : IslandModel.GlanceDuration);
+        Refresh();
+        if (_model.Mode != IslandMode.Panel) return;
+        if (Panel!.Card.TakesKeyboard) TakeKeyboard(true, false);
+        else
+        {
+            // Прежней карточке клавиатура могла быть нужна, а этой нет: дальше она живёт столько же, сколько любая открытая клавишей.
+            _window.ReturnKeyboard();
+            _model.Hold(false, now, IslandModel.GlanceDuration);
+        }
+    }
+
+    /// <summary>Карточку с клавиатурой открыли и забыли: она отдаёт клавиатуру и уходит, чтобы не съесть то, что начнут печатать в другом окне.</summary>
+    void CloseIdleCard(double now)
+    {
+        if (_model.Mode != IslandMode.Panel || !_window.HasKeyboard && Panel!.Card is not TipsCard) return;
+        double leavesAt = _window.TouchedAt + Panel!.Card.Patience;
+        if (_model.IsPointerOver || Panel.Card.HasDraft || now < leavesAt) _idle.Due = Math.Max(leavesAt, now + 1);
+        else CloseCard();
+    }
+
+    /// <summary>При первом запуске остров рассказывает о себе сам. Больше он этого не делает, но в меню значка есть «Подсказки».</summary>
+    void Greet(double now)
+    {
+        _isGreeting = _model.Mode == IslandMode.Hidden; // поверх игры или фильма начинать не стоит: подождёт, пока они кончатся
+        if (_isGreeting) return;
+        if (_isDemo || !_settings.HasSeenTips) Open(CardKind.Tips, now);
+        else if (_settings.Version is not null)
+        {
+            // Сам он обновляется, когда за компьютером никого нет, а сказать об этом стоит тому, кто вернётся.
+            if (Keyboard.IdleTime > Absence || _services.Actions.IsLocked)
+            {
+                _greet.Due = now + NewsDelay;
+                return;
+            }
+            Say(new(PeekKind.Updated, $"Остров обновлён до {Setup.Installer.Version}", Setup.Updates.News));
+        }
+        if (!_isDemo) (_settings.HasSeenTips, _settings.Version, _settings.TriedUpdate) = (true, Setup.Installer.Version, null);
+        Refresh();
+    }
+
+    /// <summary>Можно ли острову сейчас исчезнуть на пару секунд: за компьютером никого, и сам он ничем не занят.</summary>
+    bool IsCalm() => !_timer.IsActive && _phrase.Text.Length == 0 && _services.Jobs.Current is not { IsBusy: true } && _model.Mode is not (IslandMode.Panel or IslandMode.Peek or IslandMode.TimerDone or IslandMode.Drop) && Keyboard.IdleTime > Absence;
+
+    void CloseCard()
+    {
+        _window.ReturnKeyboard();
+        _model.Close();
+        Refresh();
+    }
+
+    /// <summary>Полноэкранной программе остров уступает, но если его зовут клавишей, выходит и поверх неё: окно громкости Windows делало так же.</summary>
+    void ShowOverFullscreen(double now)
+    {
+        if (_model.Mode != IslandMode.Hidden || _isHiddenByUser) return;
+        _isUrgent = true;
+        _model.SetHidden(false);
+        _model.Update(now);
+    }
+
+    void ChangeVolume(int steps)
+    {
+        ShowLevel(IslandMode.Volume); // и на краю шкалы, где громкость уже не меняется: нажатие должно быть видно
+        _services.Volume.Step(steps * VolumeStep);
+    }
+
+    void ChangeBrightness(int steps)
+    {
+        double now = Clock.Now;
+        if (_services.Brightness.Level is not { } level || now - _brightnessAt > BrightnessMemory)
+        {
+            _wantedBrightness += steps; // монитор отвечает не сразу, а клавишу могут держать
+            _services.Brightness.Load();
+            return;
+        }
+        _brightnessAt = now;
+        ShowLevel(IslandMode.Brightness);
+        _services.Brightness.SetLevel(Math.Clamp(MathF.Round((level + steps * BrightnessStep) * 20) / 20, 0, 1));
+    }
+
+    int _wantedBrightness;
+    double _brightnessAt = double.NegativeInfinity;
+    int _devicesAsked; // на сколько нажатий служба ещё не ответила
+    /// <summary>Столько секунд ответ виден на раскрытой карточке.</summary>
+    const double NoteTime = 2.5;
+
+    void OnBrightnessLoaded()
+    {
+        int steps = _wantedBrightness;
+        (_wantedBrightness, _brightnessAt) = (0, Clock.Now);
+        if (steps != 0 && _services.Brightness.Level is not null) ChangeBrightness(steps);
+        else if (steps != 0) Say(new(PeekKind.Brightness, "Яркость не меняется", "Монитор не отвечает"));
+        Refresh();
+    }
+
+    /// <summary>Отвечает на нажатую клавишу. Если на острове в этот миг напоминание, оно прозвучит ещё раз: дочитать его могли и не успеть.</summary>
+    void Say(Peek peek)
+    {
+        double now = Clock.Now;
+        ShowOverFullscreen(now);
+        if (_model.Mode == IslandMode.Panel)
+        {
+            Panel!.ShowNote(PeekView.GlyphOf(peek), peek.Title, now + NoteTime);
+            return;
+        }
+        if (IsReminding && _said.Count > 0) _reminders.Repeat(_said[^1].Event);
+        ShowPeek(peek, now);
+    }
+
+    void ToggleMicrophone()
+    {
+        var microphone = _services.Microphone;
+        bool isMuted = microphone.IsAvailable && !microphone.IsMuted; // каким он станет: сама Windows ответит чуть позже
+        if (microphone.IsAvailable) microphone.ToggleMute();
+        Say(new(PeekKind.Microphone, !microphone.IsAvailable ? "Микрофона нет" : isMuted ? "Микрофон выключен" : "Микрофон включён", isMuted ? "Вас не слышно" : ""));
+    }
+
+    void OnSoundDeviceChanged()
+    {
+        // На раскрытом плеере устройство названо и так.
+        if (_devicesAsked > 0 && !(_model.Mode == IslandMode.Panel && Panel!.Current == CardKind.Player))
+        {
+            var device = _services.Devices.Current;
+            Say(new(PeekKind.SoundDevice, device?.Name ?? "Устройств звука нет", device is null ? "" : _services.Devices.CanSwitch ? "Звук теперь здесь" : "Другого устройства нет", Device: device?.Kind ?? default));
+        }
+        _devicesAsked = Math.Max(0, _devicesAsked - 1);
+        Refresh();
+    }
+
+    /// <summary>Громкость и яркость показывает остров, а не Windows. Пока он спрятан, это снова её дело: иначе уровня не увидел бы никто.</summary>
+    bool ReplacesLevelWindow => !_isDemo && !_isHiddenByUser && _settings.ReplacesLevelWindow;
+
+    /// <summary>Громкость или яркость изменились, и неважно, кто их менял: клавиши, наушники или другая программа.</summary>
+    void ShowLevel(IslandMode kind)
+    {
+        double now = Clock.Now;
+        if (ReplacesLevelWindow) ShowOverFullscreen(now); // своё окно Windows показала бы и поверх игры
+        if (_model.Mode == IslandMode.Panel)
+        {
+            var (icon, level, isOff) = kind == IslandMode.Volume ? Volume : Brightness;
+            Panel!.ShowLevel(icon, level, isOff, now + IslandModel.VolumeDuration);
+        }
+        else if (!IsReminding)
+        {
+            if (kind == IslandMode.Volume) _model.ShowVolume(now);
+            else _model.ShowBrightness(now);
+        }
+        HideLevelWindow();
+    }
+
+    (string Icon, float Level, bool IsOff) Volume => (Icons.Volume(_services.Volume.Level, _services.Volume.IsMuted), _services.Volume.Level, _services.Volume.IsMuted);
+    (string Icon, float Level, bool IsOff) Brightness => (Icons.Brightness, _services.Brightness.Level ?? 0, false);
+
+    void HideLevelWindow()
+    {
+        if (ReplacesLevelWindow && !LevelWindow.Hide()) _hideAgain.Due = Clock.Now + HideDelays[_hideAttempt = 0];
+    }
+
+    /// <summary>Первое после входа окно громкости Windows создаёт чуть позже, чем сообщает о самой громкости.</summary>
+    void HideAgain(double now)
+    {
+        if (ReplacesLevelWindow && !LevelWindow.Hide() && ++_hideAttempt < HideDelays.Length) _hideAgain.Due = now + HideDelays[_hideAttempt];
+    }
+
+    static ReadOnlySpan<double> HideDelays => [0.03, 0.07, 0.15, 0.3, 0.5];
+    int _hideAttempt;
+
+    // ---- Настройки: это отдельная программа, и пишет она прямо в реестр ----
+
+    void OnSignal(Signal signal)
+    {
+        switch (signal)
+        {
+            case Signal.Show: SetHiddenByUser(false); break;
+            case Signal.SettingsChanged: ApplySettings(); break;
+            case Signal.ReleaseKeys:
+                _keys.Release();
+                _retake.Due = Clock.Now + KeysAbsence;
+                break;
+            case Signal.TakeKeys: TakeKeys(); break;
+        }
+    }
+
+    void TakeKeys()
+    {
+        _retake.Due = Never;
+        if (_isDemo) return;
+        _keys.Take(_settings.Keys, takesVolume: ReplacesLevelWindow);
+        if (ReplacesLevelWindow) LevelWindow.Hide();
+        else LevelWindow.Restore();
+    }
+
+    void ApplySettings()
+    {
+        _model.OpensOnHover = _settings.OpensOnHover;
+        _showsNotifications = _settings.ShowNotifications;
+        TakeKeys();
+        _services.Calendar.Reload();
+        _services.Holidays.Reload();
+        _services.Notifications.Reload();
+        Arrange();
+    }
+
+    /// <summary>
+    /// Напоминания ждут, пока им будет где появиться: раскрытая панель занимает всё место, «Время вышло» их закрыло бы, а друг друга они сменяют по очереди.
+    /// Полноэкранная программа не помеха: пропустить встречу из-за игры или фильма обиднее, чем отвлечься на пару секунд.
+    /// </summary>
+    /// <returns>Когда проверить их снова.</returns>
+    double Remind(double now)
+    {
+        var events = _services.Calendar.Events;
+        var time = WindowsLook.Now;
+        double again = Never;
+        _reminders.Collect(events, time);
+        if (_reminders.IsWaiting && _model.Mode == IslandMode.Panel)
+        {
+            double idle = _isDropping ? 0 : now - _window.TouchedAt;
+            if (idle < Abandoned) again = now + Abandoned - idle;
+            else
+            {
+                _model.Close();
+                _model.Update(now);
+            }
+        }
+        bool isUnderFullscreen = _model.Mode == IslandMode.Hidden && !_isHiddenByUser;
+        // Ответ на только что нажатую клавишу напоминание тоже не перебивает: он короткий, а ждали именно его.
+        bool isBusy = _model.Mode == IslandMode.TimerDone || _model.Mode == IslandMode.Peek && _peek.Kind is PeekKind.Reminder or PeekKind.Microphone or PeekKind.SoundDevice or PeekKind.Brightness;
+        if ((_model.CanShowPeek || isUnderFullscreen) && !isBusy && _reminders.Take() is { } item)
+        {
+            if (isUnderFullscreen)
+            {
+                _isUrgent = true;
+                _model.SetHidden(false);
+            }
+            string when = EventText.When(item, time);
+            ShowPeek(new(PeekKind.Reminder, item.Title, item.Place.Length > 0 ? $"{when}, {item.Place}" : when, Day: CalendarFile.LeavesAt(item) <= time ? item.Start.Date : null, Figure: item.IsAllDay ? "" : WindowsLook.Time(item.Start, withMarker: false)), now);
+            _model.Update(now);
+            bool isLocked = _services.Actions.IsLocked;
+            double idle = Keyboard.IdleTime, touched = now - idle;
+            // Человек мог подойти, тронуть мышь и уйти. Повтор, которого никто не видел, — не последний.
+            if (_repeated.Remove(item) && !isLocked && idle < Abandoned) Remember();
+            else
+            {
+                // О событии повторяют один раз, сколько бы напоминаний о нём ни было. А увиденные повторять незачем.
+                _said.RemoveAll(said => said.Event == item || touched >= said.At && touched <= said.Until);
+                _said.Add((item, now, isLocked ? 0 : now + (idle < Emptiness ? Absence : IslandModel.PeekDuration)));
+                _presence.Due = now + IslandModel.PeekDuration;
+            }
+        }
+        return Math.Min(again, Reminders.Next(events, time) is { } next ? now + (next - time).TotalSeconds + 0.02 : Never);
+    }
+
+    /// <summary>На острове напоминание. Больше о нём никто не скажет, поэтому ни громкость, ни уведомления его не сменяют.</summary>
+    bool IsReminding => _model.Mode == IslandMode.Peek && _peek.Kind == PeekKind.Reminder;
+
+    /// <summary>Записывает, до какого момента о событиях уже сказано. Пока неизвестно, видел ли кто последнее напоминание, ждёт: после перезапуска оно прозвучит снова.</summary>
+    void Remember()
+    {
+        if (!_isDemo && _said.Count == 0) _settings.RemindedAt = _reminders.Mark;
+    }
+
+    /// <summary>
+    /// Напоминание прозвучало, когда за компьютером никого не было или экран был заблокирован: как только кто-то вернётся, оно повторится.
+    /// </summary>
+    void CheckPresence(double now)
+    {
+        double at = _said[^1].At, touched = now - Keyboard.IdleTime;
+        bool isLocked = _services.Actions.IsLocked;
+        if (isLocked) for (int i = 0; i < _said.Count; i++) _said[i] = _said[i] with { Until = 0 }; // после сна остров просыпается раньше, чем появляется экран входа
+        if (isLocked || touched < at)
+        {
+            _presence.Due = now + 5; // реже нельзя: кто подошёл на минуту, ушёл бы, ничего не узнав
+            return;
+        }
+        foreach (var said in _said)
+        {
+            if (touched <= said.Until) continue;
+            _repeated.Add(said.Event);
+            _reminders.Repeat(said.Event);
+        }
+        _said.Clear();
+        Remember();
+        Refresh(now);
+    }
+
+    void OnTimeUp(double now)
+    {
+        if (IsReminding && _said.Count > 0) _reminders.Repeat(_said[^1].Event); // «Время вышло» займёт его место, а дочитать могли и не успеть
+        _model.ShowTimerDone(now);
+        if (!_isDemo) AlarmSound.Play();
+    }
+
+    void ShowPeek(Peek peek, double now)
+    {
+        _peek = peek;
+        _model.HoldsPeek = CanHoldPeek(now);
+        _model.ShowPeek(now);
+        // Об уведомлении уже просигналила сама Windows, а отказ принять файлы пользователь видит: он только что их бросил.
+        if (!_isDemo && peek.Kind == PeekKind.Reminder) AlarmSound.PlayReminder();
+    }
+
+    bool CanHoldPeek(double now) => _peek.Kind is PeekKind.Notification or PeekKind.Updated && now - _window.TouchedAt < ReadingTime;
+
+    View ViewFor(IslandMode mode)
+    {
+        if (!_views.TryGetValue(mode, out var view)) _views[mode] = view = CreateView(mode);
+        return view;
+    }
+
+    View CreateView(IslandMode mode) => mode switch
+    {
+        IslandMode.Media => new MediaView(_painter, _services.Shelf, _services.Media, _timer),
+        IslandMode.Timer => new TimerView(_painter, _services.Shelf, _timer),
+        IslandMode.Job => new JobView(_painter, () => _services.Jobs.Current is { } job ? (job.Title, job.Progress ?? 0) : null),
+        IslandMode.Volume => new LevelView(_painter, () => Volume),
+        IslandMode.Brightness => new LevelView(_painter, () => Brightness),
+        IslandMode.Peek => new PeekView(_painter, () => _peek),
+        IslandMode.Battery => new BatteryView(_painter, _services.Power),
+        IslandMode.TimerDone => new TimerDoneView(_painter),
+        IslandMode.Drop => new DropView(_painter),
+        IslandMode.Panel => new PanelView(_painter, CreateCard),
+        _ => new RestView(_painter, _services.Shelf),
+    };
+
+    Card CreateCard(CardKind kind) => kind switch
+    {
+        CardKind.Player => new PlayerCard(_painter, _services.Media, _services.Devices, _services.Favorites) 
+        {
+            ChangeVolume = ChangeVolume,
+            Say = (icon, text) => Panel?.ShowNote(icon, text, Clock.Now + SayLineTime),
+            OpenFavorites = () => Open(CardKind.Favorites, Clock.Now),
+        },
+        CardKind.Timer => new TimerCard(_painter, _timer, _settings, TakeKeyboard),
+        CardKind.Files => new FilesCard(_painter, _services.Shelf, _services.Jobs, DragOut, TakeKeyboard),
+        CardKind.System => new SystemCard(_painter, _services.Monitor),
+        CardKind.Favorites => new FavoritesCard(_painter, _services.Favorites, track =>
+        {
+            _services.Actions.Search($"{track.Artist} {track.Title}".Trim());
+            CloseCard();
+        }),
+        CardKind.Notifications => new NotificationsCard(_painter, _services.Notifications, EnableNotifications, CloseCard),
+        CardKind.Tips => new TipsCard(_painter, _settings.Keys, _services.Notifications, EnableNotifications, CloseCard),
+        _ => new CalendarCard(_painter, _services.Calendar, _services.Holidays, _phrase, TakeKeyboard, text => Clipboard.WriteText(_window.Hwnd, text), Refresh),
+    };
+
+    /// <summary>Собирает картинку заново под текущий масштаб экрана.</summary>
+    Stage CreateStage()
+    {
+        // Сборщик мусора не должен убрать прежнюю картинку сразу, см. Animations. Масштаб бывает и дважды сменится подряд.
+        _retired = (_retired, _stage, _views.Values.ToArray());
+        _views.Clear();
+        _root.Children.RemoveAll();
+        _painter.Scale = _window.Scale;
+        _root.Scale = new(_window.Scale, _window.Scale, 1);
+        CoverDecoder.Size = (int)MathF.Ceiling(PlayerCard.CoverSize * _window.Scale);
+        return new Stage(_painter, _root, ViewFor(IslandMode.Rest));
+    }
+
+    /// <summary>Ставит остров так, как выбрано в настройках.</summary>
+    void Arrange()
+    {
+        _placement = _settings.Placement;
+        _window.Lift = _placement == Placement.Strip ? Stage.Top - Stage.StripGap : 0;
+        _window.Place();
+        OnWindowMoved();
+    }
+
+    void OnWindowMoved()
+    {
+        // И в свою полосу окно может залезть: одни программы места панелей не признают, а другие окна туда перетаскивают мышью.
+        _windows.Watch(_window.Monitor, _placement == Placement.Over ? default : _window.ToScreen(Stage.CompactPlace));
+        if (_painter.Scale != _window.Scale)
+        {
+            _model.Close(); // раскрытую карточку сначала нужно закрыть: картинка собирается заново вместе с панелью
+            Refresh();
+            _stage = CreateStage();
+        }
+        bool hasStrip = _placement == Placement.Strip && !_isHiddenByUser && !_isDemo;
+        _strip.Set(hasStrip ? _window.Screen with { Height = (int)MathF.Round(Stage.StripHeight * _window.Scale) } : default);
+        _barsStep = Math.Max(1, Math.Ceiling(_window.RefreshRate / MaxBarsRate - 0.01)) / _window.RefreshRate; // целое число кадров, иначе полосы дрожат
+        _stage.HasCompactShadow = _placement != Placement.Strip;
+        UpdateHitShape();
+        Refresh();
+    }
+
+    void OnSettingsChanged()
+    {
+        WindowsLook.Reload();
+        if (_model.Mode == IslandMode.Panel) _services.Holidays.Refresh(); // сменили страну; закрытой панели они пока ни к чему
+        _services.Calendar.Refresh(); // перевели часы или сменили пояс: времена событий нужно пересчитать
+        Refresh();
+    }
+
+    void UpdateHitShape()
+    {
+        var (size, top, radius) = _stage.HitShape;
+        // Просвет над островом тоже его: в своей полосе курсор попадает туда с размаху, а к раскрытой панели приходит от края экрана.
+        float gap = _placement == Placement.Strip || _model.Mode == IslandMode.Panel ? Math.Max(0, top) : 0;
+        _window.SetHitShape(size with { Y = size.Y + gap }, top - gap, radius);
+    }
+
+    /// <summary>
+    /// Курсор задержался над островом, и через мгновение панель раскроется. Она собирается заранее, иначе в самом начале движения
+    /// DWM получал бы три десятка новых картинок сразу.
+    /// </summary>
+    void PreparePanel(double now)
+    {
+        if (!_model.IsPointerOver || _model.Mode == IslandMode.Panel) return;
+        if (!_model.OpensOnHover) return;
+        var panel = (PanelView)ViewFor(IslandMode.Panel);
+        panel.Prepare(CardFor(_model.Mode, now), now);
+        _stage.Attach(panel);
+    }
+
+    /// <summary>Мышь получает только раскрытая панель.</summary>
+    PanelView? Panel => _views.GetValueOrDefault(IslandMode.Panel) as PanelView;
+
+    void OnPointerMoved(Vector2 point)
+    {
+        bool entered = !_model.IsPointerOver;
+        _model.PointerEnter(Clock.Now);
+        bool changed = _model.Mode == IslandMode.Panel && Panel!.PointerMoved(_stage.ToContent(point));
+        entered |= _model.Linger(_filesPressedAt is not null || IsOverFiles(point), Clock.Now); // сошли со стопки файлов: ожидание началось сначала
+        if (_filesPressedAt is { } start && Vector2.Distance(point, start) >= DragDistance)
+        {
+            _filesPressedAt = null;
+            DragOut(_services.Shelf.Items); // стопку унесли прямо со свёрнутого острова
+        }
+        // Спрятанный остров ждёт дольше, и курсор там чаще проходит мимо: собирать панель стоит в последний миг.
+        if (entered) _prepare.Due = Clock.Now + (_model.LetsClicksThrough ? IslandModel.CoveredHoverDelay - 0.05 : PrepareDelay);
+        if (entered || changed) Refresh();
+    }
+
+    void OnPointerPressed(Vector2 point)
+    {
+        if (_model.Mode == IslandMode.Panel) Panel!.PointerPressed(_stage.ToContent(point));
+        else if (IsOverFiles(point))
+        {
+            _filesPressedAt = point;
+            _model.Linger(true, Clock.Now);
+        }
+        else if (_model.Mode == IslandMode.Peek && _peek.Kind == PeekKind.Notification)
+        {
+            if (Clock.Now - _saidAt >= PanelView.DoubleClickTime) OpenNotification(); // иначе метили ещё в капсулу или в прошлое уведомление
+        }
+        else if (_model.Mode != IslandMode.Peek || _peek.Card is not null) _model.Click();
+        Refresh();
+    }
+
+    /// <summary>Курсор над стопкой файлов на свёрнутом острове. Задвинутый за край, он её не показывает.</summary>
+    bool IsOverFiles(Vector2 point) => !_model.IsTucked && _model.Mode != IslandMode.Hidden && ViewFor(_model.Mode) is QuietView view && view.IsOverFiles(_stage.ToContent(point));
+
+    void OnPointerReleased(Vector2 point)
+    {
+        if (_filesPressedAt is not null)
+        {
+            _filesPressedAt = null;
+            OpenFiles();
+        }
+        else Panel?.PointerReleased(_stage.ToContent(point));
+        Refresh();
+    }
+
+    /// <summary>Щёлкнули по стопке файлов на капсуле.</summary>
+    void OpenFiles()
+    {
+        _called = CardKind.Files;
+        _model.Click();
+        if (_model.Mode == IslandMode.Panel) Panel!.Show(CardKind.Files, Clock.Now);
+    }
+
+    /// <summary>Правый щелчок значит что-то только на файлах: остров спрашивает, что с ними сделать.</summary>
+    void OnRightClicked(Vector2 point)
+    {
+        if (_model.Mode == IslandMode.Panel) Panel!.RightClicked(_stage.ToContent(point));
+        else if (IsOverFiles(point))
+        {
+            _filesPressedAt = null;
+            OpenFiles();
+            Refresh();
+            if (Panel?.Card is FilesCard card) card.AskAll();
+        }
+        Refresh();
+    }
+
+    void OnPointerLeft()
+    {
+        _filesPressedAt = null;
+        _model.PointerLeave(Clock.Now);
+        Panel?.PointerLeft();
+        Refresh();
+    }
+
+    void OnScrolled(int steps)
+    {
+        if (_model.Mode != IslandMode.Panel) return;
+        Panel!.Scroll(steps);
+        Refresh();
+    }
+
+    /// <summary>Карточка просит клавиатуру или отдаёт её.</summary>
+    /// <param name="hasResult">Набранное записано, и результат стоит успеть увидеть.</param>
+    /// <returns>У острова ли теперь клавиатура.</returns>
+    bool TakeKeyboard(bool isTyping, bool hasResult)
+    {
+        bool isOurs = isTyping && _window.TakeKeyboard();
+        bool stays = isOurs || isTyping && Panel?.Card is TipsCard; // подсказки начинаются сами, и клавиатуру Windows им может не дать. Но уходить из-под курсора они не должны
+        _idle.Due = stays ? Clock.Now + (Panel?.Card.Patience ?? 0) : Never;
+        if (!isTyping) _window.ReturnKeyboard();
+        _model.Hold(stays, Clock.Now, hasResult ? IslandModel.ResultDelay : IslandModel.CloseDelay);
+        return isOurs;
+    }
+
+    /// <summary>
+    /// Где-то что-то тащат. Файлам из проводника остров выходит навстречу сразу, а когда их поднесли ближе, раскрывается. Что тащат из других программ,
+    /// заранее не узнать, поэтому к ним он выходит, когда их несут в его сторону. А из браузера — только у самого края: ссылку могли нести и к вкладкам, которые он закрыл бы.
+    /// </summary>
+    void OnDragMoved(System.Drawing.Point cursor)
+    {
+        var point = _window.ToLogical(cursor);
+        float aside = MathF.Abs(point.X - Stage.WindowSize.X / 2);
+        UpdateDrag(isNear: point.Y > -20 && (_drags.Source == DragSource.Browser ? aside < 150 && point.Y < 50 : aside < 330 && point.Y < 190));
+    }
+
+    void UpdateDrag(bool isNear)
+    {
+        bool isFile = _drags.Source == DragSource.Explorer;
+        bool isAwaited = _drags.IsDragging && !_isForeignDrag && (isNear || isFile), isNearDrag = isAwaited && isNear && isFile;
+        if (isAwaited == _isAwaited && isNearDrag == _isNearDrag) return;
+        (_isAwaited, _isNearDrag) = (isAwaited, isNearDrag);
+        _model.AwaitFiles(isAwaited ? Never : _keptUntil);
+        _model.SetDropping(_isDropping || _isNearDrag);
+        Refresh();
+    }
+
+    /// <summary>Файлы держат над островом: он говорит, что оставит их у себя.</summary>
+    void OnFilesMoved(System.Drawing.Point point)
+    {
+        if (!_isDropping && _drop.AcceptsDrop)
+        {
+            _isDropping = true;
+            _model.SetDropping(true);
+        }
+        OnPointerMoved(_window.ToLogical(point));
+        Refresh();
+    }
+
+    void OnFilesLeft()
+    {
+        _isDropping = false;
+        _model.SetDropping(_isNearDrag); // отошли на шаг в сторону: файлы ещё рядом
+        OnPointerLeft();
+    }
+
+    void OnFilesDropped(IReadOnlyList<string> paths)
+    {
+        _isDropping = _isNearDrag = false;
+        _isForeignDrag = _drags.IsDragging; // уже положили; пока мышь не отпустит программа, из которой тащили, звать больше некого
+        _model.SetDropping(false);
+        _keptUntil = Clock.Now + KeptTime;
+        _model.AwaitFiles(_keptUntil);
+        if (_services.Shelf.Add(paths)) _services.Shelf.Load(); // картинка верхнего файла видна и на свёрнутом острове
+        else ShowPeek(new(PeekKind.FilesRefused, "Файлы не поместились", $"На острове помещается не больше {ShelfService.Capacity} файлов"), Clock.Now);
+        Refresh();
+        _window.TrackLeave(); // пока файлы тащили, за мышью следила другая программа
+    }
+
+    /// <summary>Файлы потащили с острова. Возвращается, когда их отпустят; остров всё это время живёт.</summary>
+    void DragOut(IReadOnlyList<ShelfItem> items)
+    {
+        _drop.AcceptsDrop = false; // иначе они легли бы туда же, откуда их взяли
+        _services.Shelf.DragOut(items);
+        _drop.AcceptsDrop = true;
+        _window.TrackLeave();
+    }
+
+    /// <summary>Чем кончилось дело, остров говорит сам.</summary>
+    void OnJobChanged()
+    {
+        if (_services.Jobs.Current is { IsBusy: false } job && !IsReminding)
+            ShowPeek(new(job.State == FileJobState.Done ? PeekKind.FilesDone : PeekKind.FilesFailed, job.Title, job.Text), Clock.Now);
+        Refresh();
+    }
+
+    /// <summary>Согласие читать уведомления; если его мало, дальше спросит сама Windows.</summary>
+    void EnableNotifications()
+    {
+        if (!_isDemo) _settings.ShowNotifications = _showsNotifications = true;
+        _services.Notifications.RequestAccess();
+    }
+
+    void OnNotificationArrived(AppNotification notification)
+    {
+        if (!_showsNotifications || _model.Mode == IslandMode.Hidden) return; // пока острова на экране нет, уведомления показывает Windows
+        _toasts.Notice();
+        _waiting.Add(notification);
+        if (_waiting.Count > MaxWaiting) _waiting.RemoveAt(0);
+        Refresh();
+    }
+
+    /// <summary>
+    /// Показывает уведомления по очереди. Окошек Windows при этом нет, поэтому ни одно не должно пропасть из-за того, что остров занят:
+    /// на раскрытой карточке оно встаёт строкой у нижнего края, а всё остальное пережидает.
+    /// </summary>
+    /// <param name="isOpening">Если карточка раскрыта, раскрылась она только что.</param>
+    /// <returns>Когда проверить снова. Конец любого другого режима остров заметит и сам.</returns>
+    double Announce(double now, bool isOpening)
+    {
+        bool isOnCapsule = _model.Mode == IslandMode.Peek && _peek.Kind == PeekKind.Notification;
+        bool isVisible = _shownLine is { } line ? _model.Mode == IslandMode.Panel && !isOpening && Panel!.Line == line : isOnCapsule;
+        if (_shown is not null && !isVisible)
+        {
+            if (now < _saidAt + SayTime) _waiting.Insert(0, _shown); // его тут же сменила громкость или карточка, и прочесть его не успели
+            _shown = null;
+            if (_model.Mode is IslandMode.Drop or IslandMode.TimerDone or IslandMode.Hidden) _model.HidePeek(); // иначе на капсулу оно бы ещё вернулось, а щелчок его уже не открыл бы
+        }
+        if (_waiting.Count == 0) return Never;
+        var items = _services.Notifications.Items;
+        _waiting.RemoveAll(waiting => !items.Any(item => item.Id == waiting.Id)); // пока оно ждало, его прочли на телефоне или программа прислала другое взамен
+        if (_model.Mode == IslandMode.Hidden || _model.Mode == IslandMode.Panel && !isOpening && Panel!.Current == CardKind.Notifications) _waiting.Clear(); // на карточке уведомлений они и так первые
+        if (_waiting.Count == 0) return Never;
+
+        switch (_model.Mode)
+        {
+            case IslandMode.Panel when isOpening: return now + 0.05; // какая это карточка, станет известно через мгновение
+            case IslandMode.Panel:
+                if (now < _lineUntil) return _lineUntil;
+                (_shown, _saidAt, _lineUntil) = (Next(), now, now + SayLineTime);
+                var said = ToPeek(_shown);
+                Panel!.ShowNote(Icons.Bell, $"{said.Title}: {said.Text}", _lineUntil);
+                _shownLine = Panel.Line;
+                return _waiting.Count > 0 ? _lineUntil : Never;
+            case IslandMode.Peek when !isOnCapsule: // напоминание или ответ на клавишу
+            case IslandMode.TimerDone or IslandMode.Drop or IslandMode.Volume or IslandMode.Brightness or IslandMode.Battery: return Never;
+            case IslandMode.Peek when now < _saidAt + SayTime: return _saidAt + SayTime;
+            case IslandMode.Peek when _model.IsReadingPeek: return Never; // под курсором оно не сменится
+        }
+        (_shown, _shownLine, _saidAt) = (Next(), null, now);
+        ShowPeek(ToPeek(_shown), now);
+        _model.Update(now);
+        return _waiting.Count > 0 ? now + SayTime : Never;
+
+        AppNotification Next()
+        {
+            uint id = _waiting[0].Id;
+            _waiting.RemoveAt(0);
+            return items.First(item => item.Id == id); // за это время у него мог появиться значок
+        }
+    }
+
+    void OnNotificationsChanged()
+    {
+        // Значок программы догружается чуть позже самого уведомления.
+        if (_shown is not null && _shownLine is null && _peek.Kind == PeekKind.Notification && _services.Notifications.Items.FirstOrDefault(item => item.Id == _shown.Id) is { } fresh)
+            _peek = ToPeek(_shown = fresh);
+        Refresh();
+    }
+
+    static Peek ToPeek(AppNotification item)
+    {
+        var (title, text) = item.Title.Length > 0 ? (item.Title, item.Text) : (item.App, item.Text);
+        return new(PeekKind.Notification, title, text.Length > 0 ? text : item.App, item.Icon);
+    }
+
+    void OnPowerChanged()
+    {
+        var status = _services.Power.Status;
+        if (BatteryNotice.IsNeeded(_power, status) && !IsReminding) _model.ShowBattery(Clock.Now);
+        _power = status;
+        Refresh();
+    }
+
+    /// <summary>Щелчок по уведомлению открывает его: чат или письмо, а если Windows своё окошко уже убрала — программу, которая его прислала.</summary>
+    void OpenNotification()
+    {
+        if (_shown is not null) _services.Notifications.Open(_shown);
+        _shown = null;
+        _model.HidePeek();
+    }
+
+    /// <summary>В затишье возвращает системе память. Сами по себе среда .NET и Direct2D держат про запас несколько мегабайт, а вся уборка занимает около двух миллисекунд.</summary>
+    void CleanUp()
+    {
+        double forgetAt = _panelClosedAt + CardMemory;
+        if (_model.Mode != IslandMode.Panel && Clock.Now >= forgetAt && _views.Remove(IslandMode.Panel, out var panel)) _stage.Forget(panel); // заново она создаётся за один кадр
+        _retired = null;
+        _strip.Check(_window.WorkTop);
+        _windows.Update(); // место под остров проводник раздаёт не сразу, и окна могли сдвинуться без нашего ведома
+        GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        _painter.Trim();
+        // Сообщения плеера, отсчёт и раскрытая панель мусорят и без событий, а сама среда .NET взялась бы за уборку только через десяток мегабайт.
+        if (_isListening || _refresh.Due < Clock.Now + CalmDelay) _cleanup.Due = Clock.Now + BusyCleanup;
+        if (_model.Mode != IslandMode.Panel && _views.ContainsKey(IslandMode.Panel)) _cleanup.Due = Math.Min(_cleanup.Due, forgetAt + 0.1); // курсор мог соскользнуть, и страница ещё пригодится
+    }
+
+    /// <summary>
+    /// Пока играет музыка, звук слушаем не прерываясь: краткий показ громкости не повод открывать поток заново.
+    /// Когда под островом окно, визуализатор виден только на раскрытой панели.
+    /// </summary>
+    bool IsMusicVisible => _model.Mode != IslandMode.Hidden && (_model.Mode == IslandMode.Panel || !_windows.IsCovered) && _services.Media.Current is { IsPlaying: true };
+
+    void StartSpectrum(double now)
+    {
+        if (_isListening) return;
+        _isListening = true;
+        _services.Spectrum.Start();
+        _spectrum.Due = _barsDue = now;
+    }
+
+    void UpdateSpectrum(double now)
+    {
+        bool isPlaying = IsMusicVisible;
+        if (isPlaying) _services.Spectrum.Read(_levels);
+        else for (int i = 0; i < _levels.Length; i++) _levels[i] *= (float)Math.Exp(-13 * _barsStep); // пауза: полосы опадают до точек
+
+        _stage.Equalizer?.SetLevels(_levels); // не через ViewFor: поиск в словаре мусорит, и за час таких кадров набралось бы 10 МБ
+        // Срок отсчитывается от прошлого срока, а не от пробуждения: иначе опоздания копились бы, и шагов выходило бы меньше.
+        if (isPlaying || _levels.Max() > 0.01f) _spectrum.Due = _barsDue = Math.Max(_barsDue + _barsStep, now);
+        else
+        {
+            _isListening = false;
+            _services.Spectrum.Stop();
+        }
+    }
+
+    void SetHiddenByUser(bool hidden)
+    {
+        _isHiddenByUser = hidden;
+        if (hidden) _isUrgent = false; // и поверх полноэкранной программы тоже
+        TakeKeys();
+        Arrange();
+    }
+
+    /// <summary>Меню значка в трее. У самого острова меню нет.</summary>
+    IEnumerable<MenuItem> CreateMenu() =>
+    [
+        new("Настройки", _services.Actions.OpenSettings),
+        new("Подсказки", () => Open(CardKind.Tips, Clock.Now)),
+        new(_isHiddenByUser ? "Показать остров" : "Спрятать остров", () => SetHiddenByUser(!_isHiddenByUser)),
+        MenuItem.Separator,
+        new("Выход", _loop.Quit),
+    ];
+
+    public void Dispose()
+    {
+        _keys.Dispose();
+        if (!_isDemo) LevelWindow.Restore();
+        _services.Spectrum.Stop();
+        _drags.Dispose();
+        _drop.Dispose();
+        _windows.Dispose();
+        _toasts.Dispose();
+        _target.Dispose();
+        _strip.Set(default); // заранее: проводник иногда отвечает не сразу, и ждать его лучше, когда остров с экрана уже исчез
+        _window.Dispose();
+        _tray.Dispose();
+        _strip.Dispose();
+        Thread.Sleep(100); // вместе с программой исчезнут и предметы только что запущенных пружин, см. Animations
+    }
+}

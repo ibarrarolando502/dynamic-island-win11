@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+*.key
+.vs/
+*.user
+*.log
+.claude/
+concept/
+техзадание.md

@@ -1,0 +1,102 @@
+using Island.Interop;
+using Island.Services;
+using Island.Shell;
+using Windows.System;
+
+namespace Island;
+
+static class Program
+{
+    /// <summary>Имя для реестра, автозапуска и папок. Просто «Island» занято: так называется браузер, и его раздел в реестре встречается даже без него самого.</summary>
+    public const string Name = "DynamicIsland";
+    /// <summary>Как программа названа для человека: в «Пуске», в «Параметрах» и на ярлыке.</summary>
+    public const string Title = "Остров";
+
+    static bool s_isIsland; // а не помощник, не настройки и не показ
+
+    [STAThread]
+    static void Main(string[] args)
+    {
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => OnCrash(e.ExceptionObject);
+
+        // Это не остров, а его короткоживущий помощник, см. ShellPicture.
+        if (args is [ShellPicture.Argument, var size, .. var names])
+        {
+            ShellPicture.Serve(size, names);
+            return;
+        }
+
+        if (args is [ToastPress.Argument, var title])
+        {
+            ToastPress.Serve(title);
+            return;
+        }
+
+        if (args is [Setup.Updates.Argument, .. var asked])
+        {
+            Setup.Updates.Serve(isAsked: asked.Length > 0);
+            return;
+        }
+
+        if (args is [Workshop.Job.Argument])
+        {
+            Workshop.Job.Serve();
+            return;
+        }
+
+        // Настройки — отдельное окно со своим процессом, см. Preferences.
+        if (args is [Preferences.SettingsApp.Argument])
+        {
+            Preferences.SettingsApp.Run();
+            return;
+        }
+
+        // Установка и удаление, см. Setup.
+        bool isRemoving = args.Contains(Setup.SetupApp.RemoveArgument), isQuiet = args.Contains(Setup.SetupApp.QuietArgument);
+        if (isRemoving || Setup.SetupApp.IsSetupFile && args.All(word => word is Setup.SetupApp.QuietArgument or Setup.SetupApp.UpdateArgument))
+        {
+            Setup.SetupApp.Run(isRemoving, isQuiet, isUpdate: args.Contains(Setup.SetupApp.UpdateArgument));
+            return;
+        }
+
+        // --demo показывает все состояния на вымышленных данных и ничего не меняет в системе.
+        bool isDemo = args.Contains("--demo");
+        using var single = new Mutex(true, isDemo ? Name + ".Demo" : Name, out bool isFirst);
+        if (!isFirst)
+        {
+            Signals.Send(Signal.Show);
+            return;
+        }
+
+        // Скачанное в прошлый раз: поставить его проще всего сейчас, пока острова ещё нет на экране.
+        if (!isDemo && Setup.Updates.IsPossible && new Settings.AppSettings().UpdatesItself && Setup.Updates.Install()) return;
+
+        // Свои части программа подгружает из этого файла и посреди работы. Пока он открыт, его не переименовать и не перенести.
+        using var file = File.OpenHandle(Environment.ProcessPath!);
+
+        CompositionInterop.CreateDispatcherQueue();
+        SynchronizationContext.SetSynchronizationContext(new UiThreadContext(DispatcherQueue.GetForCurrentThread()));
+
+        var loop = new MessageLoop();
+        using var services = isDemo ? DemoServices.Create(loop) : IslandServices.CreateForSystem(loop);
+        s_isIsland = !isDemo;
+        using var app = new App(loop, services, isDemo);
+        loop.Run();
+    }
+
+    /// <summary>Последнее, что программа делает перед падением.</summary>
+    public static void OnCrash(object error)
+    {
+        try
+        {
+            string folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Name);
+            Directory.CreateDirectory(folder);
+            File.AppendAllText(Path.Combine(folder, "crash.log"), $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {error}\n\n");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+
+        if (!s_isIsland) return;
+        LevelWindow.Restore(); // иначе громкость не показывал бы уже никто
+        Task.Run(ToastWindow.Restore).Wait(500); // а уведомления — Windows; но процесс с их окном она могла и усыпить
+    }
+}

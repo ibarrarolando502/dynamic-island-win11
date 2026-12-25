@@ -1,0 +1,260 @@
+using Island.Core.Calendars;
+using Island.Core.Files;
+using Island.Core.Holidays;
+using Island.Core.Phrases;
+
+namespace Island.Core;
+
+// Договоры модулей раскрытой панели. Правила те же, что в Services.cs: службы живут в потоке интерфейса,
+// события приходят в нём же и только при настоящем изменении, долгая работа идёт в фоне.
+
+/// <param name="Start">Местное время.</param>
+/// <param name="End">Местное время; у события на весь день — полночь следующего дня.</param>
+/// <param name="Own">Запись, из которой взято это событие, если оно записано в самом острове; null у событий чужого календаря.</param>
+public sealed record CalendarEvent(string Title, string Place, DateTime Start, DateTime End, bool IsAllDay, OwnEvent? Own = null)
+{
+    static readonly int[] s_usual = [10, 0];
+
+    /// <summary>За сколько минут до начала напомнить. В чужом календаре о напоминаниях не спрашивают.</summary>
+    public IReadOnlyList<int> Leads => Own?.Leads ?? (IsAllDay ? [] : s_usual);
+}
+
+/// <summary>
+/// События, записанные в самом острове, и вместе с ними чужой календарь по ссылке iCalendar (Google, Яндекс, Outlook, iCloud).
+/// Из чужого остров только читает.
+/// </summary>
+public interface ICalendarService
+{
+    /// <summary>Подключён ли чужой календарь.</summary>
+    bool IsConnected { get; }
+
+    /// <summary>Он уже ответил хотя бы раз: если его событий нет, то их действительно нет.</summary>
+    bool IsLoaded { get; }
+
+    /// <summary>Что пошло не так, словами для пользователя; null, если всё в порядке. Прежние события при этом остаются.</summary>
+    string? Problem { get; }
+
+    /// <summary>События на ближайшие два месяца, по времени начала, и более далёкие, о которых просили напомнить заранее. Бывают среди них и недавно закончившиеся: о них ещё могут не успеть напомнить.</summary>
+    IReadOnlyList<CalendarEvent> Events { get; }
+    event Action? Changed;
+
+    /// <summary>События, которые к from ещё не закончились, а начинаются раньше to, по времени начала. Считаются в фоне: у чужого календаря бывают тысячи повторений.</summary>
+    Task<IReadOnlyList<CalendarEvent>> Between(DateTime from, DateTime to);
+
+    /// <summary>Известны ли все события этого дня. Из чужого календаря остров помнит прошлый месяц и год вперёд.</summary>
+    bool Knows(DateTime day);
+
+    /// <summary>События, записанные в самом острове: их можно менять.</summary>
+    OwnCalendar Own { get; }
+
+    /// <summary>Записывает событие.</summary>
+    void Add(EventPlan plan);
+
+    /// <summary>Меняет или удаляет то, о чём просили.</summary>
+    void Apply(EventEdit edit);
+
+    /// <summary>Удаляет событие, записанное в острове.</summary>
+    /// <param name="isSeries">У повторяющегося — все повторения, а не только это.</param>
+    void Remove(CalendarEvent item, bool isSeries);
+
+    /// <summary>Есть ли что вернуть: последней была правка или удаление.</summary>
+    bool CanRestore { get; }
+    void Restore();
+
+    /// <summary>false, если свои события не вышло записать на диск: до перезапуска они есть, а потом пропадут.</summary>
+    bool IsSaved { get; }
+
+    /// <summary>Ссылку на чужой календарь могли сменить в настройках: это другая программа, и служба проверяет, та ли она ещё.</summary>
+    void Reload();
+
+    /// <summary>Подключает календарь. false, если это не похоже на ссылку iCalendar.</summary>
+    bool Connect(string link);
+    void Disconnect();
+
+    /// <summary>Спрашивает календарь заново, если прошлый ответ старше пяти минут. Вызывается, когда открывают страницу; сам календарь обновляется раз в полчаса.</summary>
+    void Refresh();
+}
+
+public enum HolidayState
+{
+    Off,
+    /// <summary>Праздники этой страны ещё ни разу не загружены, но вот-вот будут.</summary>
+    Loading,
+    Ready,
+    /// <summary>Праздников этой страны на диске нет, а загрузить их не вышло.</summary>
+    Offline,
+    /// <summary>Для такой страны календаря праздников нет.</summary>
+    Unknown,
+}
+
+/// <summary>Официальные праздники страны. Загружаются редко и лежат на диске, поэтому видны и без сети.</summary>
+public interface IHolidayService
+{
+    bool IsEnabled { get; set; }
+
+    /// <summary>Страна, выбранная вручную, кодом ISO 3166; null — та, что указана в Windows.</summary>
+    string? Chosen { get; set; }
+
+    /// <summary>Страна, чьи праздники показаны.</summary>
+    string Country { get; }
+
+    HolidayState State { get; }
+
+    /// <summary>По какой год праздники известны.</summary>
+    int LastYear { get; }
+
+    /// <summary>Праздники этого дня; обычно ни одного.</summary>
+    ReadOnlySpan<Holiday> On(DateTime day);
+
+    /// <summary>Ближайший выходной после этого дня; null, если он дальше, чем через столько дней.</summary>
+    Holiday? After(DateTime day, int days);
+
+    event Action? Changed;
+
+    /// <summary>Страну или сами праздники могли сменить в настройках.</summary>
+    void Reload();
+
+    /// <summary>Читает праздники с диска, а если они устарели, загружает заново. Вызывается, когда открывают календарь и когда в Windows сменили регион.</summary>
+    void Refresh();
+}
+
+public static class HolidayServiceExtensions
+{
+    /// <summary>Отдыхает ли в этот день вся страна.</summary>
+    public static bool IsDayOff(this IHolidayService holidays, DateTime day)
+    {
+        foreach (var holiday in holidays.On(day))
+            if (holiday.IsDayOff) return true;
+        return false;
+    }
+}
+
+public enum NotificationAccess
+{
+    /// <summary>Пользователь ещё не разрешал острову читать уведомления. Обычную программу Windows пускает к ним без вопроса, поэтому спрашивает сам остров.</summary>
+    NeedsSetup,
+    /// <summary>Windows ещё не спрашивала разрешения.</summary>
+    NeedsPermission,
+    /// <summary>Пользователь отказал; передумать можно в параметрах Windows.</summary>
+    Denied,
+    Granted,
+}
+
+/// <param name="Text">Все строки, кроме заголовка, через пробел.</param>
+/// <param name="Time">Всемирное время: часовой пояс могут сменить, пока уведомление лежит.</param>
+/// <param name="Icon">Значок программы; null, если его нет или он ещё не загружен (тогда следом придёт Changed).</param>
+/// <param name="AppId">Имя программы для Windows (AUMID).</param>
+public sealed record AppNotification(uint Id, string App, string Title, string Text, DateTime Time, Picture? Icon, string AppId = "");
+
+public interface INotificationService
+{
+    NotificationAccess Access { get; }
+
+    /// <summary>То, что лежит в центре уведомлений Windows, новые сначала.</summary>
+    IReadOnlyList<AppNotification> Items { get; }
+    event Action? Changed;
+
+    /// <summary>Только что пришло новое. Для уже лежащих при запуске и в режиме «не беспокоить» не вызывается.</summary>
+    event Action<AppNotification>? Arrived;
+
+    /// <summary>Пришло новое, но включено «не беспокоить»: остров о нём молчит, а показывать ли его, решает сама Windows.</summary>
+    event Action? Passed;
+
+    /// <summary>Делает следующий шаг к доступу: подключает уведомления, запрашивает разрешение или открывает параметры Windows.</summary>
+    void RequestAccess();
+
+    /// <summary>Отключает уведомления: остров перестаёт их читать.</summary>
+    void Disconnect();
+
+    /// <summary>Подключить их или отключить могли в настройках.</summary>
+    void Reload();
+
+    /// <summary>Читает список заново. Вызывается, когда открывают страницу, на случай, если Windows о чём-то не сообщила.</summary>
+    void Refresh();
+
+    /// <summary>
+    /// Открывает уведомление и убирает его. Окошка Windows уже нет — открывает программу, которая его прислала, а если и её открыть нечем, центр уведомлений Windows.
+    /// </summary>
+    void Open(AppNotification notification);
+    void Dismiss(AppNotification notification);
+    void DismissAll();
+}
+
+/// <param name="Icon">Миниатюра или значок; null, пока не загружен.</param>
+public sealed record ShelfItem(string Path, string Name, bool IsFolder, Picture? Icon);
+
+/// <summary>Полка для файлов: их кладут сюда перетаскиванием и так же берут. Сами файлы остаются на своих местах, а на полке лежат, пока их не уберут.</summary>
+public interface IShelfService
+{
+    /// <summary>В порядке добавления: последний — тот, что положили только что.</summary>
+    IReadOnlyList<ShelfItem> Items { get; }
+    event Action? Changed;
+
+    /// <summary>Загружает картинки, а исчезнувшие с диска файлы убирает. Вызывается, когда файлы положили и когда открыли их карточку.</summary>
+    void Load();
+
+    /// <summary>Файл, который на полке уже лежит, просто ложится сверху.</summary>
+    /// <returns>false, если новые файлы не помещаются; тогда полка не берёт ни одного.</returns>
+    bool Add(IReadOnlyList<string> paths);
+    void Remove(IReadOnlyList<ShelfItem> items);
+    void Open(ShelfItem item);
+
+    /// <summary>Эти файлы сейчас перемещают: если на прежнем месте их уже нет, они не пропали. Пустой список — переезд кончился.</summary>
+    void Expect(IReadOnlyList<string> moving);
+
+    /// <summary>Файл или папку переместили: на полке они остаются, но лежат уже на новом месте. Если оно неизвестно, путь пустой, и такой файл с полки уходит.</summary>
+    void Follow(string from, string to);
+
+    /// <summary>
+    /// Начинает перетаскивание наружу; вызывается, пока нажата кнопка мыши, и возвращается, когда её отпустят.
+    /// Получатель берёт копию, а файлы остаются на полке.
+    /// </summary>
+    void DragOut(IReadOnlyList<ShelfItem> items);
+}
+
+/// <summary>Работа с файлами: архив, перемещение, превращение в другой формат. Делается в фоне и по одной.</summary>
+public interface IFileJobs
+{
+    /// <summary>Что делается сейчас или чем кончилось последнее дело; null, если показывать нечего.</summary>
+    FileJob? Current { get; }
+    event Action? Changed;
+
+    /// <summary>Папки, куда перемещали недавно; последняя первой.</summary>
+    IReadOnlyList<string> Folders { get; }
+
+    /// <summary>Складывает файлы и папки в один архив рядом с первым из них.</summary>
+    void Zip(IReadOnlyList<string> paths);
+
+    /// <param name="folder">null — спросить окном выбора папки.</param>
+    void Move(IReadOnlyList<string> paths, string? folder);
+
+    void Convert(IReadOnlyList<string> paths, FileFormat format);
+
+    void Cancel();
+
+    /// <summary>Убирает итог последнего дела.</summary>
+    void Dismiss();
+
+    /// <summary>Показывает итог в проводнике.</summary>
+    void Reveal();
+}
+
+/// <param name="Cpu">Загрузка процессора, 0..1.</param>
+/// <param name="Memory">Занятая память, 0..1.</param>
+/// <param name="UsedMemory">Байты.</param>
+/// <param name="TotalMemory">Байты.</param>
+/// <param name="Gpu">Загрузка видеокарты, 0..1; null, если неизвестна.</param>
+/// <param name="GpuTemperature">Градусы Цельсия; null, если неизвестна.</param>
+/// <param name="Download">Байты в секунду.</param>
+/// <param name="Upload">Байты в секунду.</param>
+public readonly record struct SystemSample(float Cpu, float Memory, ulong UsedMemory, ulong TotalMemory, float? Gpu, float? GpuTemperature, double Download, double Upload);
+
+/// <summary>Показатели системы. Между Start и Stop вызывается Read раз в секунду, в остальное время служба ничего не держит.</summary>
+public interface ISystemMonitor
+{
+    void Start();
+    void Stop();
+
+    /// <summary>Показатели за время с прошлого вызова.</summary>
+    SystemSample Read();
+}
