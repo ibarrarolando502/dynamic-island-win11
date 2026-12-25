@@ -342,8 +342,7 @@ static class DemoServices
         public IReadOnlyList<AppNotification> Items { get; private set; } = [];
         public IReadOnlyList<AppNotification> History => [.. _history.Items.Select(WithIcon)];
         public event Action? Changed;
-        public event Action<AppNotification>? Arrived;
-        public event Action<AppNotification>? Passed { add { } remove { } }
+        public event Action<AppNotification, bool>? Arrived;
 
         AppNotification Create(double minutesAgo)
         {
@@ -358,7 +357,7 @@ static class DemoServices
         {
             var item = Create(minutesAgo: 0);
             Set([item, .. Items]);
-            Arrived?.Invoke(item);
+            Arrived?.Invoke(item, false);
         }
 
         void Set(IReadOnlyList<AppNotification> items)

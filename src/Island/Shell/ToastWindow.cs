@@ -44,6 +44,7 @@ sealed unsafe class ToastWindow : IDisposable
     HWINEVENTHOOK _hook;
     bool _isHiding;
     bool _isBlind = true; // о прошлом окошке остров не узнал ничего; и пока слушатель ни разу не доказал, что работает, считается, что не узнает и о следующем
+    bool _isExplained; // за то, что сейчас на экране, остров поручился
     double _knownUntil = double.NegativeInfinity, _appearedAt; // до этого времени на экран выходит то, что остров показал или вот-вот покажет; когда вышло нынешнее
 
     // Стиль меняет фоновая задача, и всегда на последний, о котором просили: смена ждёт ответа чужого процесса, а Windows его усыпляет.
@@ -100,6 +101,15 @@ sealed unsafe class ToastWindow : IDisposable
     /// <summary>Есть ли сейчас окошко, пусть и прозрачное.</summary>
     public bool IsOnScreen => !_window.IsNull && IsShown(_window);
 
+    /// <summary>На экране окошко, о котором остров ничего не сказал.</summary>
+    public bool IsUnexplained => IsOnScreen && !_isExplained;
+
+    /// <summary>Когда на экран вышло последнее окошко.</summary>
+    public double AppearedAt => _appearedAt;
+
+    /// <summary>С каких пор выходят окошки, о которых остров ничего не сказал: в потоке сообщений они сменяют друг друга.</summary>
+    public double UnexplainedSince { get; private set; }
+
     /// <summary>Слушатель сообщил о новом уведомлении. Окошко появится следом, и к этому времени оно уже должно быть прозрачным.</summary>
     public void Notice()
     {
@@ -116,7 +126,7 @@ sealed unsafe class ToastWindow : IDisposable
     {
         double its = Duration + Patience;
         _knownUntil = Math.Min(Math.Max(_knownUntil, Clock.Now) + its, Clock.Now + LongestQueue * its);
-        _doubt.Due = Never;
+        (_isExplained, _doubt.Due) = (true, Never);
     }
 
     /// <summary>С одним уведомлением разобрались. Окошко на всех одно, и ждать ответа в нём может ещё что-то.</summary>
@@ -133,12 +143,14 @@ sealed unsafe class ToastWindow : IDisposable
 
     void Appear()
     {
-        _appearedAt = Clock.Now;
-        bool isKnown = _appearedAt < _knownUntil;
+        double now = Clock.Now;
+        bool isKnown = now < _knownUntil;
+        if (_isExplained || now > _appearedAt + Duration) UnexplainedSince = now;
+        (_appearedAt, _isExplained) = (now, isKnown);
         Log.Write("окошки", $"на экране; остров о нём знает: {isKnown}, прячет: {!_isBlind}");
         if (!_isBlind) Hide();
-        (_restore.Due, _await.Due) = (Never, Clock.Now + Duration + Patience);
-        if (!isKnown) _doubt.Due = Clock.Now + AnswerTime;
+        (_restore.Due, _await.Due) = (Never, now + Duration + Patience);
+        if (!isKnown) _doubt.Due = now + AnswerTime;
         Appeared?.Invoke();
     }
 

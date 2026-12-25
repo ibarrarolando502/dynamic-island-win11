@@ -148,12 +148,19 @@ public enum NotificationAccess
 /// <param name="Link">Сайт, от имени которого прислал уведомление браузер; пусто, если это обычная программа.</param>
 /// <param name="Face">Картинка отправителя, круглая, если это фотография; null, если программа её не приложила.</param>
 /// <param name="IsWaiting">Висит, пока на него не ответят: звонок, будильник, напоминание.</param>
+/// <param name="Banner">Показывает ли Windows окошки этого отправителя.</param>
 /// <param name="IsReady">Картинки уже нашли или убедились, что их нет: показывать можно сразу.</param>
-public sealed record AppNotification(uint Id, string App, string Title, string Text, DateTime Time, Picture? Icon, string AppId = "", string Link = "", Picture? Face = null, bool IsWaiting = false, bool IsReady = true)
+public sealed record AppNotification(uint Id, string App, string Title, string Text, DateTime Time, Picture? Icon, string AppId = "", string Link = "", Picture? Face = null, bool IsWaiting = false, BannerState Banner = BannerState.On, bool IsReady = true)
 {
     /// <summary>Что нарисовать: лицо отправителя, а в его углу значок того, откуда он пишет. Лица нет — один значок.</summary>
     public (Picture? Main, Picture? Badge) Pictures => Face is null || Icon is not null && Icon.LooksLike(Face) ? (Icon, null) : (Face, Icon);
 }
+
+/// <summary>
+/// Окошки отдельной программы или сайта можно выключить в параметрах Windows. Но слушатель называет только программу, а у сайтов Edge переключатели свои,
+/// поэтому о них ответ известен чуть позже самого уведомления.
+/// </summary>
+public enum BannerState { On, Unknown, Off }
 
 public interface INotificationService
 {
@@ -165,11 +172,11 @@ public interface INotificationService
     IReadOnlyList<AppNotification> History { get; }
     event Action? Changed;
 
-    /// <summary>Только что пришло новое. Для уже лежащих при запуске не вызывается.</summary>
-    event Action<AppNotification>? Arrived;
-
-    /// <summary>Пришло новое, но включено «не беспокоить». Важное Windows показывает и тогда, а остальное молча кладёт в центр уведомлений.</summary>
-    event Action<AppNotification>? Passed;
+    /// <summary>
+    /// Только что пришло новое. Для уже лежащих при запуске не вызывается. Второе — включено ли «не беспокоить»: важное Windows показывает и тогда,
+    /// а остальное молча кладёт в центр уведомлений.
+    /// </summary>
+    event Action<AppNotification, bool>? Arrived;
 
     /// <summary>Окошко Windows уже на экране, а сигнала о новом могло и не быть: проверяет сама.</summary>
     void Check();

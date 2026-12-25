@@ -13,9 +13,10 @@ namespace Island.Services;
 /// <param name="IsWaiting">Уведомление ждёт ответа: звонок, будильник.</param>
 /// <param name="Face">Картинка отправителя; null, если программа её не приложила.</param>
 /// <param name="IsLost">Кто прислал, узнать уже не вышло: уведомления в базе нет, а картинку программа стёрла.</param>
-sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLost)
+/// <param name="Banner">Включены ли окошки у того, кто его прислал на самом деле.</param>
+sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLost, BannerState Banner)
 {
-    public static readonly ToastDetails Unknown = new("", false, null, true);
+    public static readonly ToastDetails Unknown = new("", false, null, true, BannerState.Unknown);
 
     /// <summary>Параметр, с которым запускается помощник; за ним размер картинки и номера уведомлений.</summary>
     public const string Argument = "--toasts";
@@ -60,7 +61,7 @@ sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLo
 
     static ToastDetails Read(BinaryReader reader, int size)
     {
-        var its = new ToastDetails(reader.ReadString(), reader.ReadBoolean(), null, reader.ReadBoolean());
+        var its = new ToastDetails(reader.ReadString(), reader.ReadBoolean(), null, reader.ReadBoolean(), (BannerState)reader.ReadByte());
         if (!reader.ReadBoolean()) return its;
         var pixels = new byte[size * size * 4];
         reader.BaseStream.ReadExactly(pixels);
@@ -82,6 +83,7 @@ sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLo
             output.Write(its.Link);
             output.Write(its.IsWaiting);
             output.Write(its.IsLost);
+            output.Write((byte)its.Banner);
             output.Write(its.Face is not null);
             if (its.Face is not null) output.Write(its.Face.Pixels);
             output.Flush();
@@ -103,12 +105,18 @@ sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLo
             return Unknown;
         }
         var content = ToastContent.Read(xml);
-        Log.Write("отправитель", $"№{id} от {sender}: разметка {xml.Length} знаков, картинка {(content.Face.Length == 0 ? "не приложена" : content.Face.StartsWith("http") ? "по ссылке" : Log.Hide(content.Face))}, круглая: {content.IsRound}");
+        // Реестр и база расходятся: бывает, что в реестре окошки выключены, а Windows их показывает. Поэтому «выключены» — лишь повод дождаться самого окошка.
+        bool isMuted = IsMuted(sender) || ToastBase.IsMuted(sender);
+        Log.Write("отправитель", $"№{id} от {sender}: окошки {(isMuted ? "выключены" : "включены")}, разметка {xml.Length} знаков, картинка {(content.Face.Length == 0 ? "не приложена" : content.Face.StartsWith("http") ? "по ссылке" : Log.Hide(content.Face))}, круглая: {content.IsRound}");
         var face = Draw(content.Face, sender, size);
         // Сама Windows квадратную фотографию показывает квадратной. Но у мессенджеров они круглые, а круг просят не все: Edge, например, не просит никогда.
         if (face is not null && (content.IsRound || face.IsFull)) face = face.ToCircle();
-        return new(ToastContent.LinkOf(sender, content.Source), content.IsWaiting, face, content.Face.Length > 0 && face is null);
+        return new(ToastContent.LinkOf(sender, content.Source), content.IsWaiting, face, content.Face.Length > 0 && face is null, isMuted ? BannerState.Off : BannerState.On);
     }
+
+    /// <param name="sender">Имя отправителя: у программ оно то же, что называет слушатель, а у сайтов Edge своё.</param>
+    public static bool IsMuted(string sender) =>
+        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + sender, "ShowBanner", null) is 0;
 
     /// <summary>Значок сайта, какой хранит у себя Edge.</summary>
     /// <returns>null, если его нет.</returns>

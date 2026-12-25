@@ -54,19 +54,26 @@ $note = Join-Path $Output 'update.txt'
 $zip = Join-Path $Output "DynamicIsland-$name.zip"
 
 # Скачивает выпуск так же, как поставленные острова, без входа в GitHub, и сверяет с тем, что собрано здесь.
-function Test-Release([int]$Attempts = 1) {
+# Первую минуту-другую после публикации GitHub отвечает вразнобой: одним запросам новым выпуском, другим прежним. Столько секунд этого и ждём.
+function Test-Release([int]$Patience = 0) {
     $folder = Join-Path ([IO.Path]::GetTempPath()) "island-check-$PID"
     New-Item -ItemType Directory $folder | Out-Null
     try {
+        $until = (Get-Date).AddSeconds($Patience); $isTold = $false
         foreach ($pair in @($note, "$releases/latest/download/update.txt"), @($setup, "$releases/download/v$name/DynamicIslandSetup.exe")) {
-            $file = Split-Path $pair[0] -Leaf; $copy = Join-Path $folder $file; $want = (Get-FileHash $pair[0]).Hash; $got = ''
-            for ($i = 1; $got -ne $want -and $i -le $Attempts; $i++) {
-                if ($i -gt 1) { Start-Sleep 3 } # только что выложенное GitHub отдаёт не сразу
+            $file = Split-Path $pair[0] -Leaf; $copy = Join-Path $folder $file; $want = (Get-FileHash $pair[0]).Hash
+            while ($true) {
                 $got = ''
                 try { Invoke-WebRequest $pair[1] -OutFile $copy -UseBasicParsing; $got = (Get-FileHash $copy).Hash } catch { }
+                if ($got -eq $want -or (Get-Date) -ge $until) { break }
+                if (-not $isTold) { Write-Host '  GitHub ещё показывает прежний выпуск. Подожду: первые минуты так бывает.'; $isTold = $true }
+                Start-Sleep 5
             }
             if (-not $got) { throw "Острова не найдут $file по адресу $($pair[1]). Проверьте, что файл приложен, метка написана как v$name, а выпуск не черновик и не предварительный." }
-            if ($got -ne $want) { throw "$file на GitHub не тот, что в $Output. Приложите к выпуску оба файла из одной сборки." }
+            if ($got -eq $want) { continue }
+            $theirs = if ($file -eq 'update.txt') { ([IO.File]::ReadAllLines($copy))[0] -replace '^version ', '' }
+            if ($theirs -and $theirs -ne $name) { Write-Warning "GitHub пока показывает островам $theirs, а не $name. Если выпуск $name уже выложен, это пройдёт само за несколько минут."; return }
+            throw "$file на GitHub не тот, что в $Output. Приложите к выпуску оба файла из одной сборки."
         }
         Write-Host "Выпуск $name на месте, острова его увидят."
     } finally { Remove-Item $folder -Recurse -Force -Confirm:$false }
@@ -91,7 +98,7 @@ if ($Publish) {
     catch { throw "Репозиторий $Repository пуст или недоступен. Выпуску нужен хотя бы один файл в репозитории: сначала загрузите исходники." }
     try { $latest = $utf8.GetString((New-Object Net.WebClient).DownloadData("$releases/latest/download/update.txt")) } catch { $latest = '' } # выпусков с файлами ещё нет
     if ($NoBuild -and $latest -and $latest -eq [IO.File]::ReadAllText($note)) { # это самое уже выложено: в прошлый раз могла не пройти только проверка
-        Test-Release -Attempts 5
+        Test-Release
         return
     }
     if ($latest -match '^version (\S+)' -and [Version]$Matches[1] -ge [Version]$name) { throw "На GitHub уже $($Matches[1]). Острова ставят только более новую: номер нужно увеличить, даже если тот выпуск удалён." }
@@ -197,10 +204,12 @@ if ($release) { Invoke-GitHub PATCH "$api/$($release.id)" $content | Out-Null }
 else { $release = Invoke-GitHub POST $api ($content + @{ draft = $true }) }
 foreach ($file in $setup, $zip, $note) { # описание последним: увидев его, острова сразу идут за установщиком
     $leaf = Split-Path $file -Leaf
+    $there = $release.assets | Where-Object { $_.name -eq $leaf }
+    if ($there -and $there.digest -eq "sha256:$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())") { continue } # приложен в прошлый раз
     Write-Host "  Прикладываю $leaf"
-    $release.assets | Where-Object { $_.name -eq $leaf } | ForEach-Object { Invoke-GitHub DELETE "$api/assets/$($_.id)" | Out-Null }
+    $there | Where-Object { $_ } | ForEach-Object { Invoke-GitHub DELETE "$api/assets/$($_.id)" | Out-Null }
     Invoke-GitHub POST "$($release.upload_url -replace '\{.*$', '')?name=$([Uri]::EscapeDataString($leaf))" -File $file | Out-Null
 }
 Invoke-GitHub PATCH "$api/$($release.id)" @{ draft = $false; make_latest = 'true' } | Out-Null
-try { Test-Release -Attempts 5 }
+try { Test-Release -Patience 180 }
 catch { throw "Выпуск выложен, но проверка не прошла. $($_.Exception.Message) Запустите ещё раз: он только проверится." }

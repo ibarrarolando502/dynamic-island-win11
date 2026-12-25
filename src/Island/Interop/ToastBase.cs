@@ -36,8 +36,12 @@ static unsafe partial class ToastBase
     private static partial int sqlite3_close(nint db);
 
     /// <param name="id">Номер, который уведомлению дала Windows; у слушателя он тот же.</param>
-    /// <returns>Кто прислал и разметка; null, если такого уведомления в базе нет.</returns>
+    /// <returns>Кто прислал и разметка; null, если такого уведомления в базе нет. Отправитель здесь настоящий: у каждого сайта Edge он свой.</returns>
     public static (string Sender, string Xml)? Find(uint id) => Ask("select h.PrimaryId, n.Payload from Notification n join NotificationHandler h on h.RecordId = n.HandlerId where n.Id = cast(? as integer)", $"{id}");
+
+    /// <summary>Выключил ли человек окошки этого отправителя: так это помнит сама служба уведомлений.</summary>
+    public static bool IsMuted(string sender) =>
+        Ask("select s.Value, '' from HandlerSettings s join NotificationHandler h on h.RecordId = s.HandlerId where s.SettingKey = 's:banner' and h.PrimaryId = ?", sender) is ("0", _);
 
     /// <param name="link">Сайт, которому Edge завёл свой ящик. Перед адресом в имени ящика бывает ещё метка и пробел.</param>
     /// <returns>Имя ящика и адрес значка; null, если такого ящика нет.</returns>

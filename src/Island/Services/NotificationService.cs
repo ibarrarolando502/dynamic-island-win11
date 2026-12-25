@@ -53,8 +53,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
     public IReadOnlyList<AppNotification> Items { get; private set; } = [];
     public IReadOnlyList<AppNotification> History { get; private set; } = [];
     public event Action? Changed;
-    public event Action<AppNotification>? Arrived;
-    public event Action<AppNotification>? Passed;
+    public event Action<AppNotification, bool>? Arrived;
 
     /// <param name="hasHistory">Вести историю. Файл у неё один, поэтому и вести её должен кто-то один.</param>
     public NotificationService(AppSettings settings, bool hasHistory)
@@ -149,7 +148,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
             _isStale = false;
             var known = _entries;
             AppNotification[] past = [.. _history?.Items ?? []];
-            var reading = await Task.Run(() => ReadAsync(known, past));
+            var reading = await Task.Run(() => ReadAsync(known, past, isTelling: _hasHistory)); // окно настроек читает то же самое, и в журнале хватит острова
             if (reading is not null && _isConnected) Apply(reading);
         }
         _isReading = false;
@@ -160,7 +159,8 @@ internal sealed class NotificationService : INotificationService, IDisposable
     /// <param name="known">Уже прочитанное: само уведомление не меняется, поэтому второй раз его не разбирают.</param>
     /// <returns>null, если служба уведомлений не ответила. Повтором станет следующий сигнал или открытие страницы.</returns>
     /// <param name="past">История: по ней после перезапуска видно, о чём остров уже говорил.</param>
-    static async Task<Reading?> ReadAsync(AppNotification[]? known, AppNotification[] past)
+    /// <param name="isTelling">Писать ли об этом в журнал.</param>
+    static async Task<Reading?> ReadAsync(AppNotification[]? known, AppNotification[] past, bool isTelling)
     {
         try
         {
@@ -185,10 +185,13 @@ internal sealed class NotificationService : INotificationService, IDisposable
             var now = DateTime.UtcNow;
             AppNotification[] fresh = [.. known is not null ? entries.Except(known).Where(entry => now - entry.Time < Late) : entries.Where(entry => now - entry.Time < JustNow && !past.Any(old => NotificationHistory.IsSame(old, entry)))];
             var mode = fresh.Length > 0 ? ToastNotificationManager.GetDefault().NotificationMode : ToastNotificationMode.Unrestricted;
-            Log.Write("слушатель", $"в центре {entries.Count}, новых {fresh.Length}, режим {mode}");
-            foreach (var entry in fresh)
-                Log.Write("слушатель", $"№{entry.Id} от {entry.AppId}: знаков в заголовке {entry.Title.Length}, в тексте {entry.Text.Length}, отправлено {(now - entry.Time).TotalSeconds:0.00} с назад, окошки у программы включены: {HasBanner(entry)}");
-            return new(access, [.. entries], [.. fresh.Where(HasBanner)], IsQuiet: mode != ToastNotificationMode.Unrestricted);
+            if (isTelling)
+            {
+                Log.Write("слушатель", $"в центре {entries.Count}, новых {fresh.Length}, режим {mode}");
+                foreach (var entry in fresh)
+                    Log.Write("слушатель", $"№{entry.Id} от {entry.AppId}: знаков в заголовке {entry.Title.Length}, в тексте {entry.Text.Length}, отправлено {(now - entry.Time).TotalSeconds:0.00} с назад, окошки: {entry.Banner}");
+            }
+            return new(access, [.. entries], fresh, IsQuiet: mode != ToastNotificationMode.Unrestricted);
         }
         // Служба уведомлений Windows ещё не запустилась после входа или перезапускается; CsWinRT превращает её коды в исключения разных типов.
         catch (Exception e)
@@ -206,7 +209,9 @@ internal sealed class NotificationService : INotificationService, IDisposable
             var app = source.AppInfo;
             string[] lines = [.. source.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric)?.GetTextElements().Select(line => OneLine(line.Text)) ?? []];
             string title = lines.FirstOrDefault() ?? "", text = string.Join(' ', lines.Skip(1).Where(line => line.Length > 0));
-            return new(source.Id, app.DisplayInfo.DisplayName, title, text, source.CreationTime.UtcDateTime, null, app.AppUserModelId);
+            // У каждого сайта Edge отправитель свой, а слушатель называет только браузер: у него самого окошки могут быть и выключены.
+            var banner = app.AppUserModelId.StartsWith(ToastContent.Edge) ? BannerState.Unknown : ToastDetails.IsMuted(app.AppUserModelId) ? BannerState.Off : BannerState.On;
+            return new(source.Id, app.DisplayInfo.DisplayName, title, text, source.CreationTime.UtcDateTime, null, app.AppUserModelId, Banner: banner);
         }
         // Для таких AppInfo отвечает ошибкой. Другие ошибки документация тоже советует ловить у каждого уведомления отдельно, чтобы не пропали остальные.
         catch (Exception e)
@@ -215,10 +220,6 @@ internal sealed class NotificationService : INotificationService, IDisposable
             return null;
         }
     }
-
-    /// <summary>Окошки отдельной программы можно выключить в параметрах Windows: тогда её уведомления молча ложатся в центр, и остров о них тоже не говорит. Если окошко появится всё равно, он его вернёт, см. ToastWindow.</summary>
-    static bool HasBanner(AppNotification item) =>
-        Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\" + item.AppId, "ShowBanner", null) is not 0;
 
     /// <summary>В пустом заголовке приходят переводы строк и табуляции из разметки, а внутри текста бывают абзацы.</summary>
     static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
@@ -247,7 +248,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
             EraseFile();
         }
         Publish(reading.Access);
-        foreach (var entry in reading.Arrived.Reverse()) (reading.IsQuiet ? Passed : Arrived)?.Invoke(WithIcon(Complete(entry)));
+        foreach (var entry in reading.Arrived.Reverse()) Arrived?.Invoke(WithIcon(Complete(entry)), reading.IsQuiet);
         LoadDetails();
     }
 
@@ -269,7 +270,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
     {
         bool isAnswered = _details.TryGetValue(entry.Id, out var its);
         its ??= ToastDetails.Unknown;
-        entry = entry with { Link = its.Link, Face = its.Face, IsWaiting = its.IsWaiting };
+        entry = entry with { Link = its.Link, Face = its.Face, IsWaiting = its.IsWaiting, Banner = its.Banner != BannerState.Unknown ? its.Banner : isAnswered && entry.Banner == BannerState.Unknown ? BannerState.On : entry.Banner };
         // Тот же человек только что писал: ждать ответа незачем. А если спрашивать уже не о чем, то и выручить может только прежнее.
         var known = its.IsLost ? _history?.Recall(entry) : null;
         if (known is not null) entry = entry with { Link = its.Link.Length > 0 ? its.Link : known.Link, Face = known.Face };
