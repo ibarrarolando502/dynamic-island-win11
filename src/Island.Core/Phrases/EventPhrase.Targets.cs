@@ -47,7 +47,7 @@ public sealed partial class EventPhrase
         bool IsIdle(int i)
         {
             string word = _words[i].Text;
-            return _words[i].Number >= 0 || !_words[i].IsQuoted && (word.Length < 2 || PhraseWords.Number(word) is not null || word is "полтора" or "полчаса" || s_idle.Contains(word) || PhraseWords.Month(word) is not null
+            return _words[i].Number >= 0 || !_words[i].IsQuoted && (word.Length < 2 || PhraseWords.Number(word) is not null || word is "полтора" or "полчаса" || s_idle.Contains(word) || EventNames.IsSmallEnglish(word) || PhraseWords.Month(word) is not null
                 || word.EndsWith("те", StringComparison.Ordinal) && s_idle.Contains(word[..^2]) // «исправьте»
                 || word.Length >= 6 && Array.Exists(s_verbEndings, ending => word.EndsWith(ending, StringComparison.Ordinal))); // «дизайнер опаздывает»
         }
@@ -194,16 +194,23 @@ public sealed partial class EventPhrase
         {
             bool isFirm = wish.Verbs.Exists(verb => verb.Mood is Mood.Order or Mood.Fact && verb.Act is Act.Delete or Act.Move or Act.Rename && (verb.Mood == Mood.Order || verb.Act == Act.Delete) && _words.Starts(verb.From, s_firm));
             if (!isFirm) return null;
+            bool isDated = IsTask && wish.Found.Exists(match => match.Kind is Kind.Day or Kind.Clock or Kind.Moment or Kind.Rule && !_words.Is(match.From, "на"));
+            if (isDated && act == Act.Move && !isNamed) return null; // «move on Saturday» — переезд
             if (!isNamed && !(wish.Mood == Mood.Fact && places.Any(names.IsNaming))) return wish.Mood == Mood.Order ? new(EditKind.Ask, Soonest(own.Items)) { Question = EditQuestion.What } : null;
-            return new(EditKind.Ask, Soonest(names.Alike(places, IsNear).Select(guess => guess.Title.Own!))) { Question = EditQuestion.Missing };
+            var alike = Soonest(names.Alike(places, IsNear).Select(guess => guess.Title.Own!));
+            return isDated && alike.Count == 0 ? null : new(EditKind.Ask, alike) { Question = EditQuestion.Missing }; // «cancel Netflix on Friday»: ничего похожего не записано, значит, дело новое
         }
         foreach (int i in guesses[0].Places) wish.Taken[i] = true;
+        // «Перенеси тренировку во вторник и в четверг на 20:00»: разом меняется или одно повторение, или все
+        if (act is Act.Move or Act.Stretch && wish.Found.Exists(IsSeveral) && guesses.Select(guess => guess.Title.Own).OfType<OwnEvent>().ToList() is { Count: > 0 } asked) return new(EditKind.Ask, Soonest(asked)) { Question = EditQuestion.How };
 
         var candidates = new List<Candidate>();
         foreach (var guess in guesses)
             if (guess.Title.Own is { } its && Locate(its, wish, act, shown) is { } candidate) candidates.Add(candidate);
+        bool isExtra = IsTask && guesses[0].Strange > 0; // «cancel gym membership tomorrow» — может быть, и не о тренировке
         if (candidates.Count == 0)
         {
+            if (isExtra) return null;
             if (guesses.Find(guess => guess.Title.Own is null) is { } foreign) return isStrict ? null : new(EditKind.Ask, [new(foreign.Title.Text, "", default, default, false)]) { Question = EditQuestion.Foreign };
             return isStrict || isObjectFirst || wish.Has(Act.Remind) ? null : new(EditKind.Ask, Soonest(guesses.Select(guess => guess.Title.Own!))) { Question = EditQuestion.OtherDay };
         }
@@ -218,6 +225,7 @@ public sealed partial class EventPhrase
         if (candidates.Count > 1) return new(EditKind.Ask, CalendarFile.Arrange(candidates.Select(candidate => candidate.Item))) { Question = EditQuestion.Which };
         var edit = Build(act, wish, candidates[0], isShown: shown is not null);
         if (edit is { Question: EditQuestion.How } && isStrict && shown is null) return null; // «до пяти сдать отчёт» — просто новое событие
+        if (isExtra && edit is { Kind: not EditKind.Ask }) return edit with { IsGuess = true };
         if (edit is null || shown is not null || wish.Verbs.Count > 0) return edit;
         bool isDashed = wish.Found.Exists(match => _words.Is(match.From - 1, "—", "–", "-")); // «встреча с заказчиком — на четверг»
         // «Стоматолог до 17»: он как раз идёт с 15, так что речь о конце, а не о новом деле к пяти.
@@ -297,6 +305,15 @@ public sealed partial class EventPhrase
     /// <summary>Находит нужное повторение события и решает, где в просьбе день, на который оно записано, а где новый.</summary>
     /// <returns>null, если в названный день этого события нет.</returns>
     /// <param name="isLoose">Событий названо несколько, и день относится, может быть, к другому из них.</param>
+    static bool IsSeveral(Match match) => match is { Kind: Kind.Day, Rule: not null };
+
+    /// <summary>Дни, названные подряд: «во вторник и в четверг», а с ними и «на следующей неделе».</summary>
+    List<(DateTime From, DateTime To)> SpansOf(Match several, Wish wish)
+    {
+        var week = wish.Found.Find(match => match is { Kind: Kind.Day, Week: not null, Name: null })?.Week;
+        return [.. DaysIn(several.Rule!)!.Select(name => Array.IndexOf(s_week, name)).Select(day => week is { } monday ? monday.AddDays(day) : Ahead((DayOfWeek)((day + 1) % 7))).Order().Select(date => (date, date.AddDays(1)))];
+    }
+
     Candidate? Locate(OwnEvent own, Wish wish, Act act, CalendarEvent? shown, bool isLoose = false)
     {
         var alone = new OwnCalendar(own);
@@ -328,6 +345,12 @@ public sealed partial class EventPhrase
             days.RemoveAll(day => into.Contains(day));
         }
         else if (act == Act.Repeat) days = [];
+        if (days.Find(IsSeveral) is { } several)
+        {
+            var each = SpansOf(several, wish);
+            spans.Add(each.Find(span => In(span) is not null) is { From.Ticks: > 0 } first ? first : each[0]);
+            days = days.FindAll(day => day != several && day.Week is null);
+        }
         // «В четверг на следующей неделе»
         if (days.Find(day => day.Week is not null && day.Name is null) is { } whole && days.Find(day => day.Name is not null) is { } part)
         {

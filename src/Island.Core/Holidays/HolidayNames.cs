@@ -1,7 +1,7 @@
 namespace Island.Core.Holidays;
 
 /// <summary>
-/// Русские названия праздников. Для части стран календарь присылает их по-английски, и у каждого праздника свои варианты: сам день, перенос выходного,
+/// Названия праздников на языке острова. По-английски календарь присылает их сам, и от названия отрезаются только пометки. А русские есть не для всех: для части стран календарь присылает их по-английски, и у каждого праздника свои варианты: сам день, перенос выходного,
 /// дополнительные дни. Поэтому приставки разбираются отдельно, а в таблице лежат только сами праздники. Незнакомое название остаётся как есть.
 /// </summary>
 sealed class HolidayNames
@@ -10,6 +10,7 @@ sealed class HolidayNames
 
     public HolidayNames()
     {
+        if (IsEnglish) return; // переводить нечего
         using var stream = typeof(HolidayNames).Assembly.GetManifestResourceStream("HolidayNames")!;
         using var reader = new StreamReader(stream);
         while (reader.ReadLine() is { } line)
@@ -29,9 +30,10 @@ sealed class HolidayNames
             if (Drop(" (tentative)", " (regional holiday)", " (half-day)", " (замена)")) continue;
             if (Drop(" (Substitute Day)", " (substitute)", " observed", " перенесенный выходной день", " перенесённый выходной день")) isMoved = true;
             else if (name.StartsWith("Day off for ", StringComparison.OrdinalIgnoreCase)) (name, isMoved) = (name["Day off for ".Length..], true);
-            else if (Drop(" Public Sector Holiday", " Joint Holiday", " Holiday", " (Extra holiday)")) isExtra = true;
+            else if (!IsEnglish && Drop(" Public Sector Holiday", " Joint Holiday", " Holiday", " (Extra holiday)")) isExtra = true; // а по-английски «Summer Bank Holiday» так и называется
             else break;
         }
+        if (IsEnglish) return isMoved ? $"{name} (observed)" : name;
         string known = _names.TryGetValue(name, out string? russian) ? russian : Polish(name);
         return isMoved ? $"{known} (перенос выходного)" : isExtra ? $"{known} (выходной)" : known;
 

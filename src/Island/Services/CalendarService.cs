@@ -21,7 +21,7 @@ namespace Island.Services;
 /// </summary>
 internal sealed class CalendarService : ICalendarService, IDisposable
 {
-    const string NoConnection = "Нет связи с календарём", BadLink = "Ссылка больше не работает", NotCalendar = "По ссылке не календарь", TooBig = "Календарь слишком большой";
+    enum Trouble { None, NoConnection, BadLink, NotCalendar, TooBig }
 
     static readonly TimeSpan Period = TimeSpan.FromMinutes(30), Fresh = TimeSpan.FromMinutes(5);
     /// <summary>Сеть появляется в несколько шагов, и в первые мгновения имена серверов ещё не находятся.</summary>
@@ -56,7 +56,16 @@ internal sealed class CalendarService : ICalendarService, IDisposable
 
     public bool IsConnected => _feed is not null;
     public bool IsLoaded => _answeredAt != default;
-    public string? Problem { get; private set; }
+    /// <summary>Словами это говорится каждый раз заново: язык острова могли сменить.</summary>
+    public string? Problem => _trouble switch
+    {
+        Trouble.None => null,
+        Trouble.NoConnection => L("Нет связи с календарём", "No connection to the calendar"),
+        Trouble.BadLink => L("Ссылка больше не работает", "The link no longer works"),
+        Trouble.NotCalendar => L("По ссылке не календарь", "The link is not a calendar"),
+        _ => L("Календарь слишком большой", "The calendar is too big"),
+    };
+    Trouble _trouble;
     public IReadOnlyList<CalendarEvent> Events { get; private set; } = [];
     public event Action? Changed;
 
@@ -188,7 +197,7 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     void Close()
     {
         if (_feed is null) return;
-        (_feed, Problem, _answeredAt) = (null, null, default);
+        (_feed, _trouble, _answeredAt) = (null, Trouble.None, default);
         PInvoke.CancelMibChangeNotify2(_network);
     }
 
@@ -219,13 +228,13 @@ internal sealed class CalendarService : ICalendarService, IDisposable
         bool wasLoaded = IsLoaded;
         if (isAsking)
         {
-            bool isAnswered = feed.Problem != NoConnection;
+            bool isAnswered = feed.Trouble != Trouble.NoConnection;
             if (isAnswered) _answeredAt = DateTime.UtcNow;
             // Сеть могла появиться, пока шёл уже безнадёжный запрос.
             _askAt = DateTime.UtcNow + (!isAnswered && _isNetworkNew ? NetworkDelay : Period);
         }
-        bool isChanged = IsLoaded != wasLoaded || feed.Problem != Problem || feed.File != before; // новый файл мог измениться и в тех днях, которых в списке ближайших нет
-        Problem = feed.Problem;
+        bool isChanged = IsLoaded != wasLoaded || feed.Trouble != _trouble || feed.File != before; // новый файл мог измениться и в тех днях, которых в списке ближайших нет
+        _trouble = feed.Trouble;
         Publish(isChanged);
     }
 
@@ -270,7 +279,7 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     void NetworkChanged()
     {
         _isNetworkNew = true;
-        if (_feed is null || Problem is null) return;
+        if (_feed is null || _trouble == Trouble.None) return;
         _askAt = DateTime.UtcNow + NetworkDelay;
         Schedule();
     }
@@ -297,18 +306,18 @@ internal sealed class CalendarService : ICalendarService, IDisposable
         public byte[]? Secret { get; init; }
         /// <summary>null, пока ссылка не расшифрована и если расшифровать её не вышло.</summary>
         public Uri? Link { get; set; }
-        public string? Problem { get; private set; }
+        public Trouble Trouble { get; private set; }
         public List<CalendarEvent> Events { get; private set; } = [];
 
         public void Read(bool isAsking)
         {
             Link ??= Services.Secret.Unprotect(Secret!) is { } link ? ParseLink(Encoding.UTF8.GetString(link)) : null;
             if (Link is null) return;
-            if (isAsking) Problem = Ask(Link);
+            if (isAsking) Trouble = Ask(Link);
             Events = _file?.Events(WindowsLook.Now) ?? [];
         }
 
-        string? Ask(Uri link)
+        Trouble Ask(Uri link)
         {
             var now = WindowsLook.Now;
             string headers = "Accept: text/calendar, */*\r\n";
@@ -322,16 +331,16 @@ internal sealed class CalendarService : ICalendarService, IDisposable
                 switch (answer.Status)
                 {
                     case 200:
-                        if (CalendarFile.Read(answer.Read, now, WindowsLook.ToLocal) is not { } file) return NotCalendar;
+                        if (CalendarFile.Read(answer.Read, now, WindowsLook.ToLocal) is not { } file) return Trouble.NotCalendar;
                         (_file, _tag, _modified) = (file, answer.Header(PInvoke.WINHTTP_QUERY_ETAG), answer.Header(PInvoke.WINHTTP_QUERY_LAST_MODIFIED));
-                        return null;
-                    case 304: return null;
-                    case 0 or 408 or 429 or >= 500: return NoConnection; // сервер занят или сломался, это пройдёт
-                    default: return BadLink;
+                        return Trouble.None;
+                    case 304: return Trouble.None;
+                    case 0 or 408 or 429 or >= 500: return Trouble.NoConnection; // сервер занят или сломался, это пройдёт
+                    default: return Trouble.BadLink;
                 }
             }
-            catch (IOException) { return NoConnection; } // ответ оборвался, прежние события остаются
-            catch (InvalidDataException) { return TooBig; }
+            catch (IOException) { return Trouble.NoConnection; } // ответ оборвался, прежние события остаются
+            catch (InvalidDataException) { return Trouble.TooBig; }
         }
     }
 }

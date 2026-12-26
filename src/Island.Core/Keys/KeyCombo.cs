@@ -10,7 +10,7 @@ public readonly record struct KeyCombo(KeyModifiers Modifiers, int Key)
     static readonly (KeyModifiers Modifier, string Name)[] s_modifiers =
         [(KeyModifiers.Control, "Ctrl"), (KeyModifiers.Alt, "Alt"), (KeyModifiers.Shift, "Shift"), (KeyModifiers.Windows, "Win")];
 
-    /// <summary>Как клавиша записана в реестре и как она названа на экране.</summary>
+    /// <summary>Как клавиша записана в реестре и как она названа на экране, см. <see cref="LabelOf"/>.</summary>
     static readonly (int Key, string Name, string Label)[] s_keys =
     [
         (0x08, "Backspace", "Backspace"), (0x09, "Tab", "Tab"), (0x0D, "Enter", "Enter"), (0x1B, "Esc", "Esc"), (0x20, "Space", "Пробел"),
@@ -63,6 +63,12 @@ public readonly record struct KeyCombo(KeyModifiers Modifiers, int Key)
         >= '0' and <= '9' or >= 'A' and <= 'Z' => $"{(char)key}",
         >= 0x60 and <= 0x69 => isLabel ? $"Num {key - 0x60}" : $"Num{key - 0x60}",
         >= 0x70 and <= 0x87 => $"F{key - 0x6F}",
-        _ => Array.Find(s_keys, known => known.Key == key) is { Name: not null } its ? isLabel ? its.Label : its.Name : null,
+        _ => Array.Find(s_keys, known => known.Key == key) is { Name: not null } its ? isLabel ? LabelOf(its) : its.Name : null,
+    };
+
+    static string LabelOf((int Key, string Name, string Label) its) => !IsEnglish ? its.Label : its.Key switch
+    {
+        0x20 => "Space", 0xAD => "Mute", 0xAE => "Vol −", 0xAF => "Vol +", 0xB0 => "Next track", 0xB1 => "Prev track", 0xB2 => "Stop", 0xB3 => "Play",
+        _ => its.Label,
     };
 }

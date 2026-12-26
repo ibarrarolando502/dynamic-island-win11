@@ -62,9 +62,9 @@ public static class FileFormats
     public static string NameOf(FileFormat format) => format switch
     {
         FileFormat.Webp => "WebP",
-        FileFormat.OnePdf => "Один PDF",
+        FileFormat.OnePdf => L("Один PDF", "One PDF"),
         FileFormat.Docx => "Word",
-        FileFormat.Txt => "Текст",
+        FileFormat.Txt => L("Текст", "Text"),
         FileFormat.Xlsx => "Excel",
         _ => format.ToString().ToUpperInvariant(),
     };

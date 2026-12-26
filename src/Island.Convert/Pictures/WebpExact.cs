@@ -14,7 +14,7 @@ public static class WebpExact
     /// <param name="bgra">Точки подряд, строками сверху вниз, прозрачность отдельно от цвета.</param>
     public static byte[] Encode(byte[] bgra, int width, int height, CancellationToken cancel)
     {
-        if (width > WebpPhoto.MaxSide || height > WebpPhoto.MaxSide) throw new WorkException($"картинка шире {WebpPhoto.MaxSide} точек, а в WebP больше не помещается");
+        if (width > WebpPhoto.MaxSide || height > WebpPhoto.MaxSide) throw new WorkException(L($"картинка шире {WebpPhoto.MaxSide} точек, а в WebP больше не помещается", $"the picture is wider than {WebpPhoto.MaxSide} pixels, the most WebP can hold"));
         var pixels = new uint[width * height];
         bool hasAlpha = false;
         for (int i = 0; i < pixels.Length; i++)

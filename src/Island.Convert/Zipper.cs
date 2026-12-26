@@ -99,6 +99,6 @@ public static class Files
     public static string Clean(string name)
     {
         var clean = string.Concat(name.Select(letter => letter < ' ' || "<>:\"/\\|?*".Contains(letter) ? '_' : letter)).Trim().TrimEnd('.');
-        return clean.Length > 100 ? clean[..100].TrimEnd() : clean.Length > 0 ? clean : "Без имени";
+        return clean.Length > 100 ? clean[..100].TrimEnd() : clean.Length > 0 ? clean : L("Без имени", "Untitled");
     }
 }

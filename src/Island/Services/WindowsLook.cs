@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Windows.UI;
 using Windows.UI.ViewManagement;
 using Windows.Win32;
@@ -6,8 +7,8 @@ using Windows.Win32.Globalization;
 
 namespace Island.Services;
 
-/// <summary>То, что остров перенимает у Windows: цвет акцента, формат времени, язык дат и первый день недели.</summary>
-static unsafe class WindowsLook
+/// <summary>То, что остров перенимает у Windows: цвет акцента, формат времени, порядок дня и месяца, первый день недели. Сами дни и месяцы названы на языке острова.</summary>
+static unsafe partial class WindowsLook
 {
     const int MaxLength = 80;
 
@@ -48,19 +49,34 @@ static unsafe class WindowsLook
             return ToString(text, PInvoke.GetTimeFormatEx(default(PCWSTR), 0, &system, picture, text, MaxLength));
     }
 
-    /// <summary>«Ср, 23 дек» или «Среда, 23 декабря» на языке пользователя; порядок дня и месяца принят в его регионе.</summary>
-    public static string Date(DateTime date, bool isShort) => Format(date, isShort ? "ddd, " + ShortDay : "dddd, " + Locale(PInvoke.LOCALE_SMONTHDAY));
+    /// <summary>Windows говорит по-русски или на языке, рядом с которым русский обычно знают. От этого зависит язык острова, пока его не выбрали.</summary>
+    public static bool KnowsRussian => (PInvoke.GetUserDefaultUILanguage() & 0x3FF) is 0x19 or 0x22 or 0x23 or 0x28 or 0x2B or 0x2C or 0x37 or 0x3F or 0x40 or 0x43 or 0x44; // русский, украинский, белорусский, таджикский, армянский, азербайджанский, грузинский, казахский, киргизский, узбекский, татарский
+
+    /// <summary>«Ср, 23 дек» или «Среда, 23 декабря»; порядок дня и месяца — как принято в регионе пользователя.</summary>
+    public static string Date(DateTime date, bool isShort) => Format(date, isShort ? "ddd, " + ShortDay : "dddd, " + MonthDay);
 
     /// <summary>«Среда»</summary>
     public static string Weekday(DateTime date) => Format(date, "dddd");
 
     /// <summary>«23 декабря»</summary>
-    public static string LongDay(DateTime date) => Format(date, Locale(PInvoke.LOCALE_SMONTHDAY));
+    public static string LongDay(DateTime date) => Format(date, MonthDay);
 
     /// <summary>«5 янв», для середины фразы.</summary>
     public static string Day(DateTime date) => Format(date, ShortDay);
 
-    static string ShortDay => Locale(PInvoke.LOCALE_SMONTHDAY).Replace("MMMM", "MMM");
+    static string ShortDay => MonthDay.Replace("MMMM", "MMM");
+
+    /// <summary>«d MMMM» или «MMMM d». Образец самой Windows годится, только если её регион говорит на языке острова: в испанском, например, между днём и месяцем стоит ещё «de».</summary>
+    static string MonthDay => Locale(PInvoke.LOCALE_SISO639LANGNAME) == L("ru", "en") ? Locale(PInvoke.LOCALE_SMONTHDAY) : IsMonthFirst ? "MMMM d" : "d MMMM";
+
+    /// <summary>В числовой дате первым пишут месяц, как в США: 12/26/2026.</summary>
+    public static bool IsMonthFirst => Locale(PInvoke.LOCALE_SSHORTDATE).StartsWith('M');
+
+    /// <summary>Сказав «6:30», здесь имеют в виду и утро, и вечер: часы показывают 6:30 PM или, как в Британии, 18:30, но говорят всё равно по-английски.</summary>
+    public static bool IsTwelveHour => Locale(PInvoke.LOCALE_SSHORTTIME).Contains('h') || Locale(PInvoke.LOCALE_SISO639LANGNAME) == "en";
+
+    /// <summary>На каком языке называть дни и месяцы.</summary>
+    static string Names => L("ru-RU", "en-US");
 
     /// <summary>«Декабрь», а для другого года «Декабрь 2027».</summary>
     public static string Month(DateTime date) => Format(date, date.Year == Now.Year ? "MMMM" : "MMMM yyyy");
@@ -73,8 +89,8 @@ static unsafe class WindowsLook
         var system = ToSystemTime(date);
         var text = stackalloc char[MaxLength];
         string result;
-        fixed (char* picture = format)
-            result = ToString(text, PInvoke.GetDateFormatEx(default(PCWSTR), 0, &system, picture, text, MaxLength, default(PCWSTR)));
+        fixed (char* picture = format, names = Names)
+            result = ToString(text, PInvoke.GetDateFormatEx(names, 0, &system, picture, text, MaxLength, default(PCWSTR)));
         return result.Length == 0 ? result : char.ToUpperInvariant(result[0]) + result[1..];
     }
 
@@ -83,7 +99,7 @@ static unsafe class WindowsLook
     /// <summary>Самое короткое имя дня: Пн, Вт. В некоторых языках и оно длиннее двух букв, а в клетку календаря больше не помещается.</summary>
     public static string DayName(DayOfWeek day)
     {
-        string name = Locale(PInvoke.LOCALE_SSHORTESTDAYNAME1 + ((uint)day + 6) % 7);
+        string name = Locale(PInvoke.LOCALE_SSHORTESTDAYNAME1 + ((uint)day + 6) % 7, Names);
         return name.Length > 2 ? name[..2] : name;
     }
 
@@ -98,13 +114,21 @@ static unsafe class WindowsLook
         }
     }
 
-    /// <summary>«Италия»: название страны на языке пользователя; сам код, если Windows такой страны не знает.</summary>
+    /// <summary>«Италия»: название страны на языке острова; сам код, если Windows такой страны не знает.</summary>
     public static string CountryName(string code)
     {
         var name = stackalloc char[MaxLength];
+        if ((PInvoke.GetUserDefaultUILanguage() & 0x3FF) != (IsEnglish ? 0x09 : 0x19)) // сама Windows назвала бы её на своём языке, а библиотека ICU, которая в неё входит, знает все
+        {
+            int error = 0, length = GetDisplayCountry("und_" + code, L("ru", "en"), name, MaxLength, &error);
+            return error <= 0 && length > 0 ? new(name, 0, length) : code;
+        }
         fixed (char* country = code)
             return ToString(name, PInvoke.GetGeoInfoEx(country, SYSGEOTYPE.GEO_FRIENDLYNAME, name, MaxLength)) is { Length: > 0 } text ? text : code;
     }
+
+    [LibraryImport("icu.dll", EntryPoint = "uloc_getDisplayCountry", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int GetDisplayCountry(string locale, string language, char* name, int size, int* error);
 
     /// <summary>Кодировка, в которой пишут старые программы.</summary>
     public static int CodePage => int.TryParse(Locale(PInvoke.LOCALE_IDEFAULTANSICODEPAGE), out int page) && page > 0 ? page : 1252;
@@ -124,10 +148,11 @@ static unsafe class WindowsLook
 
     static int LocaleNumber(uint type) => int.TryParse(Locale(type), out int value) ? value : 0;
 
-    static string Locale(uint type)
+    /// <param name="locale">null — регион, выбранный в Windows.</param>
+    static string Locale(uint type, string? locale = null)
     {
         var text = stackalloc char[MaxLength];
-        return ToString(text, PInvoke.GetLocaleInfoEx(default(PCWSTR), type, text, MaxLength));
+        fixed (char* name = locale) return ToString(text, PInvoke.GetLocaleInfoEx(name, type, text, MaxLength));
     }
 
     /// <param name="length">Длина вместе с завершающим нулём; 0 — ошибка.</param>

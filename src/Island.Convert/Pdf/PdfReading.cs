@@ -55,7 +55,7 @@ public static class PdfReading
         var file = new PdfFile(data);
         var reader = new PdfText(file, cancel);
         var pages = file.Pages();
-        if (pages.Count == 0) throw new WorkException("в файле нет ни одной страницы");
+        if (pages.Count == 0) throw new WorkException(L("в файле нет ни одной страницы", "the file has no pages"));
         var sheets = new List<Sheet>();
         var fonts = new Dictionary<string, int>();
         var sizes = new Dictionary<double, int>();
@@ -74,9 +74,9 @@ public static class PdfReading
             if (glyphs.Count > 40) pictures.RemoveAll(picture => picture.Width * picture.Height > 0.8 * width * height);
             sheets.Add(new(Order(RowsOf(glyphs)), pictures, width, height, i));
         }
-        if (reader.IsUnreadable) throw new WorkException("текст в этом PDF записан без таблицы букв, прочитать его нельзя");
+        if (reader.IsUnreadable) throw new WorkException(L("текст в этом PDF записан без таблицы букв, прочитать его нельзя", "the text in this PDF has no letter table and cannot be read"));
         bool hasText = sheets.Sum(sheet => sheet.Rows.Sum(row => row.Text.Length)) > 0;
-        if (!hasText && scan is null && sheets.All(sheet => sheet.Pictures.Count == 0)) throw new WorkException("в этом PDF нет текста, только картинки");
+        if (!hasText && scan is null && sheets.All(sheet => sheet.Pictures.Count == 0)) throw new WorkException(L("в этом PDF нет текста, только картинки", "this PDF has no text, only pictures"));
         double body = sizes.Count > 0 ? sizes.MaxBy(pair => pair.Value).Key : 11;
         DropRepeated(sheets, body);
         double[] large = [.. sheets.SelectMany(sheet => sheet.Rows).Select(row => Math.Round(row.Size * 2) / 2).Where(size => size > body * 1.15).Distinct().OrderDescending().Take(3)];

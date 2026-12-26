@@ -62,6 +62,8 @@ sealed unsafe class SettingsWindow : IDisposable
         PInvoke.DwmSetWindowAttribute(_window, DWMWINDOWATTRIBUTE.DWMWA_CAPTION_COLOR, &black, (uint)sizeof(COLORREF));
     }
 
+    public string Title { set => PInvoke.SetWindowText(_window, value); }
+
     public nint Hwnd => _window;
     public float Scale { get; private set; }
     /// <summary>Место под содержимое в логических пикселях.</summary>

@@ -29,7 +29,7 @@ sealed class DatesPage : PreferencePage
     public DatesPage(Painter painter, Vector2 position, Vector2 size, Desk desk, Action chooseCountry) : base(painter, position, size)
     {
         _desk = desk;
-        var group = AddGroup("Праздники страны");
+        var group = AddGroup(L("Праздники страны", "Public holidays"));
         _holidays = AddRow(group, TallRowHeight, Switch.Dimensions.X + 16, () =>
         {
             desk.Holidays.IsEnabled = !desk.Holidays.IsEnabled;
@@ -40,14 +40,14 @@ sealed class DatesPage : PreferencePage
 
         const float arrow = 14;
         _country = AddRow(group, RowHeight, 380, chooseCountry);
-        _country.Set("Страна");
+        _country.Set(L("Страна", "Country"));
         _countryName = new(painter, TextStyle.Body, new(Room - Row.Inset - arrow - 8 - 360, 12), new(360, 20), TextAlignment.Right);
         var sign = new TextLabel(painter, TextStyle.Icon(12), new(Room - Row.Inset - arrow, 0), new(arrow, RowHeight), TextAlignment.Right);
         sign.Set(Icons.Right, Tones.Quiet);
         _country.Put(_countryName.Visual);
         _country.Put(sign.Visual);
 
-        _linkGroup = AddGroup("Чужой календарь");
+        _linkGroup = AddGroup(L("Чужой календарь", "Another calendar"));
         _link = AddRow(_linkGroup, TallRowHeight, ButtonWidth + 16, act: null);
         AddRow(_linkGroup, FieldRow, 0, act: null);
         float right = Side + Room - 14, bottom = End;
@@ -59,8 +59,8 @@ sealed class DatesPage : PreferencePage
         _fieldStop = AddStop(new(field - new Vector2(1), fieldSize + new Vector2(2), FieldHeight / 2 + 1, Connect) { Focused = isHere => _field.SetTyping(isHere) });
 
         var place = new Vector2(right - ButtonWidth, field.Y + (FieldHeight - ButtonHeight) / 2);
-        _connect = AddButton(place, "Подключить", Connect, out _connectStop);
-        _disconnect = AddButton(new(right - ButtonWidth, bottom - FieldRow - (TallRowHeight + ButtonHeight) / 2), "Отключить", Disconnect, out _disconnectStop);
+        _connect = AddButton(place, L("Подключить", "Connect"), Connect, out _connectStop);
+        _disconnect = AddButton(new(right - ButtonWidth, bottom - FieldRow - (TallRowHeight + ButtonHeight) / 2), L("Отключить", "Disconnect"), Disconnect, out _disconnectStop);
 
         Button AddButton(Vector2 corner, string name, Action act, out Stop stop)
         {
@@ -123,21 +123,21 @@ sealed class DatesPage : PreferencePage
     {
         var holidays = _desk.Holidays;
         _areShown.Set(holidays.IsEnabled);
-        _holidays.Set("Праздники", holidays.State switch
+        _holidays.Set(L("Праздники", "Holidays"), holidays.State switch
         {
-            HolidayState.Off => "Не показываются",
-            HolidayState.Loading => "Загружаются…",
-            HolidayState.Offline => "Нет связи. Появятся, когда она будет",
-            HolidayState.Unknown => "Для этой страны их нет, выберите другую",
-            _ => $"Отмечены красным, известны по {holidays.LastYear} год",
+            HolidayState.Off => L("Не показываются", "Not shown"),
+            HolidayState.Loading => L("Загружаются…", "Loading…"),
+            HolidayState.Offline => L("Нет связи. Появятся, когда она будет", "No connection. They'll appear once there is one"),
+            HolidayState.Unknown => L("Для этой страны их нет, выберите другую", "There are none for this country, choose another"),
+            _ => L($"Отмечены красным, известны по {holidays.LastYear} год", $"Marked in red, known through {holidays.LastYear}"),
         });
         string name = WindowsLook.CountryName(holidays.Country);
-        _countryName.Set(holidays.Chosen is null ? $"{name}, как в Windows" : name, Tones.Quiet);
+        _countryName.Set(holidays.Chosen is null ? L($"{name}, как в Windows", $"{name}, same as Windows") : name, Tones.Quiet);
 
         var calendar = _desk.Calendar;
         bool isConnected = calendar.IsConnected;
-        _link.Set("Календарь по ссылке", _isBadLink ? "Это не похоже на ссылку" : !isConnected ? "Google, Яндекс, Outlook или iCloud, по ссылке iCal"
-            : calendar.Problem ?? (calendar.IsLoaded ? "Подключён, его события рядом с вашими" : "Подключается…"), _isBadLink || calendar.Problem is not null ? Palette.Red : null);
+        _link.Set(L("Календарь по ссылке", "Calendar by link"), _isBadLink ? L("Это не похоже на ссылку", "That doesn't look like a link") : !isConnected ? L("Google, Яндекс, Outlook или iCloud, по ссылке iCal", "Google, Yandex, Outlook or iCloud, by an iCal link")
+            : calendar.Problem ?? (calendar.IsLoaded ? L("Подключён, его события рядом с вашими", "Connected, its events are next to yours") : L("Подключается…", "Connecting…")), _isBadLink || calendar.Problem is not null ? Palette.Red : null);
         _linkGroup.Show(isConnected ? 1 : 2);
         End = _linkGroup.Bottom;
         _field.Show(!isConnected);
@@ -145,6 +145,6 @@ sealed class DatesPage : PreferencePage
         _disconnect.Show(isConnected);
         _fieldStop.IsShown = _connectStop.IsShown = !isConnected;
         _disconnectStop.IsShown = isConnected;
-        return isConnected ? Never : _field.Update(now, "Ссылка iCal", []);
+        return isConnected ? Never : _field.Update(now, L("Ссылка iCal", "iCal link"), []);
     }
 }

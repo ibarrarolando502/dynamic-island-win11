@@ -10,6 +10,7 @@ namespace Island.Services;
 sealed record IslandServices(
     IMediaService Media,
     IVolumeService Volume,
+    IPlayerVolume PlayerVolume,
     IBrightnessService Brightness,
     IMicrophoneService Microphone,
     ISoundDevices Devices,
@@ -31,13 +32,13 @@ sealed record IslandServices(
         media.Start();
         var shelf = new ShelfService(settings, loop);
         var volume = new EndpointVolume(DataFlow.Render, Role.Console);
-        return new(media, volume, new BrightnessService(), new MicrophoneService(), new SoundDevices(volume, settings), new Favorites(), new PowerService(),
+        return new(media, volume, new PlayerVolume(), new BrightnessService(), new MicrophoneService(), new SoundDevices(volume, settings), new Favorites(), new PowerService(),
             new SpectrumSource(Equalizer.Bars), new CalendarService(settings), new HolidayService(settings), new NotificationService(settings, hasHistory: true), shelf, new FileJobs(settings, shelf), new SystemMonitor(), new SystemActions());
     }
 
     public void Dispose()
     {
-        foreach (object service in (ReadOnlySpan<object>)[Media, Devices, Volume, Brightness, Microphone, Power, Spectrum, Calendar, Holidays, Notifications, Jobs, Shelf, Monitor, Actions])
+        foreach (object service in (ReadOnlySpan<object>)[Media, Devices, Volume, PlayerVolume, Brightness, Microphone, Power, Spectrum, Calendar, Holidays, Notifications, Jobs, Shelf, Monitor, Actions])
             (service as IDisposable)?.Dispose();
     }
 }

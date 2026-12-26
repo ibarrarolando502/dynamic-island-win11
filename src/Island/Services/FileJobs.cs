@@ -62,7 +62,7 @@ internal sealed class FileJobs(AppSettings settings, IShelfService shelf) : IFil
         var result = report.Finish(_isCanceled);
         if (kind == FileJobKind.Move) shelf.Expect([]);
         if (report.Moved.Count > 0) Remember(report.Folder ?? argument);
-        if (report.Made.Count > 0 && !shelf.Add(report.Made) && result is not null) result = result with { Text = result.Text + ", на острове нет места" };
+        if (report.Made.Count > 0 && !shelf.Add(report.Made) && result is not null) result = result with { Text = result.Text + L(", на острове нет места", ", no room on the island") };
         Show(result);
     }
 

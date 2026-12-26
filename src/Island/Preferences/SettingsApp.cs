@@ -23,7 +23,9 @@ sealed class SettingsApp : IDisposable
     /// <summary>Столько секунд живёт прежняя картинка после смены масштаба: у её пружин должен пройти хотя бы кадр, см. Animations.</summary>
     const double RetiredTime = 2;
 
-    readonly SettingsWindow _window = new(WindowClass, "Настройки острова", new(620, 700));
+    static string Title => L("Настройки острова", "Island settings");
+
+    readonly SettingsWindow _window = new(WindowClass, Title, new(620, 700));
     readonly AppSettings _settings = new();
     readonly CalendarService _calendar;
     readonly HolidayService _holidays;
@@ -80,14 +82,7 @@ sealed class SettingsApp : IDisposable
         });
         _window.Recorded += (key, modifiers) => Do(() => _view.Record(key, modifiers));
         _window.Deactivated += () => Do(() => _view.Deactivate());
-        _window.ScaleChanged += () => Do(() =>
-        {
-            _view.Close();
-            (_retired, _cleanup.Due) = (_view, Clock.Now + RetiredTime);
-            _painter.Scale = _window.Scale;
-            _root.Children.RemoveAll();
-            _view = CreateView(_view.Current);
-        });
+        _window.ScaleChanged += () => Do(Rebuild);
         _window.CloseRequested += loop.Quit;
 
         Refresh();
@@ -100,9 +95,29 @@ sealed class SettingsApp : IDisposable
         }
     }
 
+    /// <summary>Собирает картинку заново: сменился масштаб экрана или язык.</summary>
+    void Rebuild()
+    {
+        _view.Close();
+        (_retired, _cleanup.Due) = (_view, Clock.Now + RetiredTime);
+        _painter.Scale = _window.Scale;
+        _root.Children.RemoveAll();
+        _view = CreateView(_view.Current);
+    }
+
+    /// <summary>Выбрали другой язык. Просит об этом строка прежней картинки, и сменить её можно, только когда она закончит.</summary>
+    void Retell() => SynchronizationContext.Current!.Post(_ =>
+    {
+        IsEnglish = _settings.IsEnglish;
+        _window.Title = Title;
+        _holidays.Reload(); // у каждого языка свои названия
+        Rebuild();
+        Refresh();
+    }, null);
+
     SettingsView CreateView(SettingsTab tab)
     {
-        var view = new SettingsView(_painter, _window.Size, tab, new(_window, _settings, _calendar, _holidays, _notifications, Refresh));
+        var view = new SettingsView(_painter, _window.Size, tab, new(_window, _settings, _calendar, _holidays, _notifications, Refresh, Retell));
         view.Visual.Scale = new(_window.Scale, _window.Scale, 1); // дальше все размеры логические
         _root.Children.InsertAtTop(view.Visual);
         return view;
@@ -130,7 +145,7 @@ sealed class SettingsApp : IDisposable
 }
 
 /// <summary>То, чем пользуются страницы настроек.</summary>
-sealed record Desk(SettingsWindow Window, AppSettings Settings, ICalendarService Calendar, IHolidayService Holidays, INotificationService Notifications, Action Refresh)
+sealed record Desk(SettingsWindow Window, AppSettings Settings, ICalendarService Calendar, IHolidayService Holidays, INotificationService Notifications, Action Refresh, Action Retell)
 {
     /// <summary>Остров перечитает настройки.</summary>
     public static void Tell() => Signals.Send(Signal.SettingsChanged);

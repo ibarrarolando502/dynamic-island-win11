@@ -15,8 +15,8 @@ sealed class MonthPicker : Control
 {
     const int Columns = 3, Rows = 4;
     const float YearHeight = 20, MonthsTop = 28;
-    static readonly Vector2 s_cell = new(MonthView.Dimensions.X / Columns, 34), s_pill = new(50, 28), s_yearCell = new(s_cell.X, YearHeight);
-    static readonly Vector2 s_size = new(MonthView.Dimensions.X, MonthsTop + Rows * s_cell.Y);
+    static readonly Vector2 s_cell = new(MathF.Floor(MonthView.Dimensions.X / Columns), 31), s_pill = new(58, 27), s_yearCell = new(s_cell.X, YearHeight);
+    static readonly Vector2 s_size = new(Columns * s_cell.X, MonthsTop + Rows * s_cell.Y);
 
     readonly Painter _painter;
     readonly Action<DateTime> _go;

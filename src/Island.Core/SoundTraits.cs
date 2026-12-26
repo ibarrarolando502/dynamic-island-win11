@@ -34,7 +34,7 @@ public sealed record SoundTraits(string Name, uint Form, string Icon = "", bool 
     public string NameAs(SoundDeviceKind kind)
     {
         string what = new SoundDevice("", Name, kind).Parts.What;
-        string? better = kind == SoundDeviceKind.Headphones ? s_speakers.Contains(what) ? s_headphones[0] : null : s_headphones.Contains(what) ? s_speakers[0] : null;
+        string? better = kind == SoundDeviceKind.Headphones ? s_speakers.Contains(what) ? L(s_headphones[0], s_headphones[1]) : null : s_headphones.Contains(what) ? L(s_speakers[0], s_speakers[1]) : null;
         return better is null ? Name : better + Name[(Name.IndexOf(what, StringComparison.Ordinal) + what.Length)..];
     }
 

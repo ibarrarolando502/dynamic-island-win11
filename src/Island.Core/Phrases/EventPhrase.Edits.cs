@@ -160,8 +160,15 @@ public sealed partial class EventPhrase
     /// <param name="own">События, которые можно менять.</param>
     /// <param name="known">Все события на виду, и чужие тоже: если просят изменить чужое, остров это объяснит.</param>
     /// <returns>null, если это не просьба, а, может быть, новое событие.</returns>
-    public static EventEdit? ParseEdit(string text, DateTime now, DateTime? day, CalendarEvent? shown, bool isPicked, OwnCalendar own, IReadOnlyList<CalendarEvent> known) =>
-        new EventPhrase(text, now, day).Edit(shown, isPicked, own, known);
+    public static EventEdit? ParseEdit(string text, DateTime now, DateTime? day, CalendarEvent? shown, bool isPicked, OwnCalendar own, IReadOnlyList<CalendarEvent> known)
+    {
+        var english = EnglishPhrase.Read(text, now.Date, title => own.Items.Any(item => item.Title.Contains(title, StringComparison.OrdinalIgnoreCase)));
+        var edit = new EventPhrase(english?.Text ?? text, now, day) { IsTask = english?.IsTask == true }.Edit(shown, isPicked, own, known);
+        return edit is null || english is null ? edit : Back(edit);
+
+        // Понятые места — в самой английской фразе.
+        EventEdit Back(EventEdit its) => its with { After = its.After is { } after ? after with { Title = english.Restore(after.Title), Marks = english.Back(after.Marks) } : null, Marks = english.Back(its.Marks), Other = its.Other is { } other ? Back(other) : null };
+    }
 
     EventEdit? Edit(CalendarEvent? shown, bool isPicked, OwnCalendar own, IReadOnlyList<CalendarEvent> known)
     {

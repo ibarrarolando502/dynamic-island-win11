@@ -20,7 +20,7 @@ public static class TablePage
             int columns = 0, count = 0;
             foreach (var row in sheet.Rows)
             {
-                if (++rows > MaxRows) throw new WorkException($"в таблице больше {MaxRows / 1000} тысяч строк, для печати это слишком много");
+                if (++rows > MaxRows) throw new WorkException(L($"в таблице больше {MaxRows / 1000} тысяч строк, для печати это слишком много", $"the table has more than {MaxRows / 1000} thousand rows, too many to print"));
                 count++;
                 columns = Math.Max(columns, row.Length);
                 part.Append("<tr>");
@@ -33,7 +33,7 @@ public static class TablePage
             if (sheet.Name.Length > 0) body.Append("<h1>").Append(XlsxWriter.Escape(sheet.Name)).Append("</h1>");
             body.Append("<table>").Append(part).Append("</table>\n");
         }
-        if (body.Length == 0) throw new WorkException("таблица пуста");
+        if (body.Length == 0) throw new WorkException(L("таблица пуста", "the table is empty"));
         // Широкой таблице — альбомный лист и буквы помельче.
         string size = widest > 14 ? "7pt" : widest > 8 ? "8pt" : "9.5pt";
         return $$"""

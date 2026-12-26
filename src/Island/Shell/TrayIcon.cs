@@ -53,8 +53,17 @@ sealed unsafe class TrayIcon : IDisposable
         data.uFlags = NOTIFY_ICON_DATA_FLAGS.NIF_MESSAGE | NOTIFY_ICON_DATA_FLAGS.NIF_ICON | NOTIFY_ICON_DATA_FLAGS.NIF_TIP;
         data.uCallbackMessage = Callback;
         data.hIcon = _icon;
-        data.szTip = "Остров";
+        data.szTip = Program.Title;
         Tell(NOTIFY_ICON_MESSAGE.NIM_ADD, data);
+    }
+
+    /// <summary>Сменили язык: подсказка у значка называется теперь иначе.</summary>
+    public void Rename()
+    {
+        var data = Data();
+        data.uFlags = NOTIFY_ICON_DATA_FLAGS.NIF_TIP;
+        data.szTip = Program.Title;
+        Tell(NOTIFY_ICON_MESSAGE.NIM_MODIFY, data);
     }
 
     /// <summary>По очереди и не в потоке интерфейса: пока проводник не отвечает, Windows ждёт его здесь до полуминуты.</summary>

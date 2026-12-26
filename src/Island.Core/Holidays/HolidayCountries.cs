@@ -15,8 +15,9 @@ public static class HolidayCountries
 
     public static bool IsKnown(string country) => country.Length == 2 && Codes.Contains(country, StringComparison.Ordinal) && Array.IndexOf(All, country) >= 0;
 
+    /// <summary>Календарь с названиями на нынешнем языке острова.</summary>
     public static Uri LinkFor(string country) =>
-        new($"https://calendar.google.com/calendar/ical/ru.{RegionOf(country)}.official%23holiday%40group.v.calendar.google.com/public/basic.ics");
+        new($"https://calendar.google.com/calendar/ical/{L("ru", "en")}.{RegionOf(country)}.official%23holiday%40group.v.calendar.google.com/public/basic.ics");
 
     /// <summary>
     /// В федеративных странах выходные объявляет каждый край сам, и календарь помечает местными даже Рождество и Страстную пятницу, хотя отдыхает вся страна.

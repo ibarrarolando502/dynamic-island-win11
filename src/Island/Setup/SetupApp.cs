@@ -94,7 +94,7 @@ sealed class SetupApp : IDisposable
     SetupApp(MessageLoop loop, SetupWork work)
     {
         _work = work;
-        _window = new(SetupWork.WindowClass, work.IsRemoving ? "Удаление острова" : "Установка острова", SetupView.Size);
+        _window = new(SetupWork.WindowClass, work.IsRemoving ? L("Удаление острова", "Island removal") : L("Установка острова", "Island setup"), SetupView.Size);
         _refresh = loop.CreateAlarm(Refresh);
         _cleanup = loop.CreateAlarm(_ => _retired = null);
         var compositor = new Compositor();
@@ -177,11 +177,11 @@ sealed class SetupWork
     {
         IsRemoving = isRemoving;
         Installed = Installer.Installed;
-        if (isRemoving) Options = [new("Вместе с событиями и настройками", "И с любимыми треками. Безвозвратно", false)];
+        if (isRemoving) Options = [new(L("Вместе с событиями и настройками", "With events and settings"), L("И с любимыми треками. Безвозвратно", "And favorite tracks. This cannot be undone"), false)];
         else Options =
         [
-            new("Запускать вместе с Windows", "Остров появится сразу после входа", Installed is null || new Settings.AppSettings().Startup is not null),
-            new("Ярлык на рабочем столе", "В меню «Пуск» он будет в любом случае", Installer.HasDesktopLink),
+            new(L("Запускать вместе с Windows", "Start with Windows"), L("Остров появится сразу после входа", "The island appears right after you sign in"), Installed is null || new Settings.AppSettings().Startup is not null),
+            new(L("Ярлык на рабочем столе", "Desktop shortcut"), L("В меню «Пуск» он будет в любом случае", "It will be in the Start menu anyway"), Installer.HasDesktopLink),
         ];
     }
 

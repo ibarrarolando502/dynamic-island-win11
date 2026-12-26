@@ -9,4 +9,8 @@
     <!-- Сведения для отладки лежат внутри программы. Без этого в них был бы полный путь к исходникам, а с ним и имя пользователя того, кто её собрал. -->
     <PathMap Condition="'$(Configuration)' == 'Release'">$(MSBuildThisFileDirectory)=/_/</PathMap>
   </PropertyGroup>
+  <!-- Надпись на двух языках, L("Сегодня", "Today"), нужна почти в каждом файле. -->
+  <ItemGroup>
+    <Using Include="Island.Core.Tongue" Static="true" />
+  </ItemGroup>
 </Project>

@@ -24,11 +24,16 @@ public sealed partial class EventPhrase
     Match? ReadRule(int i)
     {
         if (ReadRepeat(i) is not { Rule: { } rule } found) return null;
-        // «Каждый день, кроме воскресенья»
-        int j = _words.Is(found.To, ",") ? found.To + 1 : found.To;
-        if (!_words.Is(j, "кроме") || rule is not ("FREQ=DAILY" or Workdays) || ReadWeekdays(j + 1) is not { } except) return found;
+        return ReadExcept(_words.Is(found.To, ",") ? found.To + 1 : found.To, rule) is var (rest, to) ? found with { To = to, Rule = rest } : found;
+    }
+
+    /// <summary>«Каждый день, кроме воскресенья»: по каким дням дело всё-таки повторяется.</summary>
+    (string Rule, int To)? ReadExcept(int i, string? rule)
+    {
+        if (!_words.Is(i, "кроме") || rule is not ("FREQ=DAILY" or Workdays) || (_words.Is(i + 1, "выходных") ? new("BYDAY=SA,SU", i + 2, 2) : ReadWeekdays(i + 1)) is not { } except) return null;
         string[] days = rule == Workdays ? ["MO", "TU", "WE", "TH", "FR"] : ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
-        return found with { To = except.To, Rule = $"FREQ=WEEKLY;BYDAY={string.Join(',', days.Except(DaysOf(except.Rule)))}" };
+        string rest = string.Join(',', days.Except(DaysOf(except.Rule)));
+        return rest.Length > 0 ? ("FREQ=WEEKLY;BYDAY=" + rest, except.To) : null;
     }
 
     Match? ReadRepeat(int i)

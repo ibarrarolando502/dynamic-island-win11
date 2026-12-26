@@ -19,6 +19,9 @@ static class Palette
     /// <summary>Пустая часть шкалы, она же поярче и заполненная часть.</summary>
     public static readonly Color Fill = White(0.13), FillLit = White(0.2), Level = Rgb(0x77777B);
 
+    /// <summary>Насколько видно соседей того, что под курсором: они притихают.</summary>
+    public const float Aside = 0.45f;
+
     /// <summary>Лист в стопке файлов, у которого нет картинки: сквозь него не должен просвечивать нижний.</summary>
     public static readonly Color Paper = Rgb(0x3E3E41);
 

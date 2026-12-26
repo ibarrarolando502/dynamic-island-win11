@@ -12,6 +12,15 @@ internal sealed class AppSettings
     // Сюда Windows записывает, что автозапуск выключили в диспетчере задач. Формат не документирован: нечётный первый байт — выключен.
     const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
 
+    /// <summary>Язык острова: «ru» или «en»; null — такой же, как у Windows.</summary>
+    public string? Language
+    {
+        get => Read(Key, nameof(Language)) as string;
+        set => Write(Key, nameof(Language), value);
+    }
+
+    public bool IsEnglish => Language switch { "ru" => false, "en" => true, _ => !Services.WindowsLook.KnowsRussian };
+
     public bool HideInFullscreen
     {
         get => Read(Key, nameof(HideInFullscreen)) is not int value || value != 0;

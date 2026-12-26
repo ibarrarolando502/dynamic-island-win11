@@ -47,7 +47,7 @@ static class NotificationCheck
         catch (Exception e)
         {
             Log.Write("проверка", $"не вышла: {Log.Describe(e)}");
-            answer = "Windows не приняла уведомление. Пришлите журнал автору";
+            answer = L("Windows не приняла уведомление. Пришлите журнал автору", "Windows did not take the notification. Send the log to the author");
         }
         Log.Write("проверка", $"ответ: {answer}");
         return answer;
@@ -55,11 +55,11 @@ static class NotificationCheck
 
     static async Task<string> Test(AppSettings settings)
     {
-        if (!Signals.IsIslandRunning) return "Остров сейчас не запущен";
-        if (!settings.ReadNotifications || !settings.ShowNotifications) return "Сначала включите «Уведомления на острове»";
-        if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", null) is 0) return "В Windows выключены все уведомления: Параметры, Система, Уведомления";
+        if (!Signals.IsIslandRunning) return L("Остров сейчас не запущен", "The island is not running");
+        if (!settings.ReadNotifications || !settings.ShowNotifications) return L("Сначала включите «Уведомления на острове»", "First turn on “Notifications on the island”");
+        if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled", null) is 0) return L("В Windows выключены все уведомления: Параметры, Система, Уведомления", "All notifications are off in Windows: Settings, System, Notifications");
         var listener = UserNotificationListener.Current;
-        if (listener.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed) return "Windows закрыла доступ: Параметры, Конфиденциальность, Уведомления";
+        if (listener.GetAccessStatus() != UserNotificationListenerAccessStatus.Allowed) return L("Windows закрыла доступ: Параметры, Конфиденциальность, Уведомления", "Windows closed access: Settings, Privacy, Notifications");
 
         using (var key = Registry.CurrentUser.CreateSubKey(AppKey)) key.SetValue("DisplayName", Program.Title);
         settings.CheckAnswer = 0;
@@ -67,7 +67,7 @@ static class NotificationCheck
         try
         {
             var markup = new XmlDocument();
-            markup.LoadXml("<toast><visual><binding template=\"ToastGeneric\"><text>Проверка уведомлений</text><text>Если вы видите это на острове, он работает</text></binding></visual><audio silent=\"true\"/></toast>");
+            markup.LoadXml($"<toast><visual><binding template=\"ToastGeneric\"><text>{L("Проверка уведомлений", "Notification check")}</text><text>{L("Если вы видите это на острове, он работает", "If you see this on the island, it works")}</text></binding></visual><audio silent=\"true\"/></toast>");
             ToastNotificationManager.CreateToastNotifier(App).Show(new ToastNotification(markup) { Tag = "check", ExpirationTime = DateTimeOffset.Now.AddMinutes(1) }); // окно настроек могут закрыть и посреди проверки
             double start = Clock.Now;
             for (double now = 0; now < Patience && (double.IsNaN(told) || double.IsNaN(listed)); now = Clock.Now - start)
@@ -77,13 +77,13 @@ static class NotificationCheck
                 if (double.IsNaN(told) && settings.CheckAnswer != 0) told = now;
                 await Task.Delay(40);
             }
-            if (settings.CheckAnswer == Hidden) return "Остров спрятан. Покажите его: правый щелчок по значку у часов";
+            if (settings.CheckAnswer == Hidden) return L("Остров спрятан. Покажите его: правый щелчок по значку у часов", "The island is hidden. Show it: right-click its icon by the clock");
             var mode = ToastNotificationManager.GetDefault().NotificationMode;
             Log.Write("проверка", $"окошко Windows через {shown:0.00} с, слушатель через {listed:0.00} с, остров через {told:0.00} с, режим {mode}");
-            if (!double.IsNaN(told)) return DrawsItself() ? "Остров работает. В Telegram включите «Использовать уведомления Windows»" : "Работает. Если мессенджер молчит, включите в нём уведомления Windows";
-            if (mode != ToastNotificationMode.Unrestricted) return "Включено «Не беспокоить»: молчат и Windows, и остров";
-            if (double.IsNaN(listed)) return double.IsNaN(shown) ? "Windows не показала уведомление. Пришлите журнал автору" : "Windows не сообщила о нём острову. Пришлите журнал автору";
-            return "Уведомление пришло, но остров его не показал. Пришлите журнал автору";
+            if (!double.IsNaN(told)) return DrawsItself() ? L("Остров работает. В Telegram включите «Использовать уведомления Windows»", "The island works. In Telegram turn on “Use Windows notifications”") : L("Работает. Если мессенджер молчит, включите в нём уведомления Windows", "It works. If a messenger is silent, turn on Windows notifications in it");
+            if (mode != ToastNotificationMode.Unrestricted) return L("Включено «Не беспокоить»: молчат и Windows, и остров", "“Do not disturb” is on: both Windows and the island stay silent");
+            if (double.IsNaN(listed)) return double.IsNaN(shown) ? L("Windows не показала уведомление. Пришлите журнал автору", "Windows did not show the notification. Send the log to the author") : L("Windows не сообщила о нём острову. Пришлите журнал автору", "Windows did not tell the island about it. Send the log to the author");
+            return L("Уведомление пришло, но остров его не показал. Пришлите журнал автору", "The notification came, but the island did not show it. Send the log to the author");
         }
         finally
         {

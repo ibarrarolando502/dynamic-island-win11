@@ -13,7 +13,7 @@ enum SettingsTab { Keys, Island, Dates, Countries }
 sealed class SettingsView
 {
     const float SegmentsTop = 14, PageTop = SegmentsTop + Segments.Height + 22;
-    static readonly string[] s_names = ["Клавиши", "Остров", "Календарь"];
+    readonly string[] _names = [L("Клавиши", "Keys"), L("Остров", "Island"), L("Календарь", "Calendar")];
 
     readonly Painter _painter;
     readonly Vector2 _size;
@@ -34,9 +34,9 @@ sealed class SettingsView
         (_painter, _size, _desk) = (painter, size, desk);
         Visual = painter.Compositor.CreateContainerVisual();
         Visual.Children.InsertAtTop(painter.CreateSprite(painter.Compositor.CreateColorBrush(Palette.Body), default, size + Vector2.One));
-        var room = Segments.SizeOf(s_names);
+        var room = Segments.SizeOf(_names);
         var corner = new Vector2(MathF.Round((size.X - room.X) / 2), SegmentsTop);
-        _segments = new(painter, corner, s_names, index => Turn((SettingsTab)index));
+        _segments = new(painter, corner, _names, index => Turn((SettingsTab)index));
         Visual.Children.InsertAtTop(_segments.Visual);
         const float gap = 4;
         _segmentsStop = new(corner - new Vector2(gap), room + new Vector2(2 * gap), Segments.Radius + gap, () => { });
@@ -80,7 +80,7 @@ sealed class SettingsView
         (_page, Current) = (page, tab);
         page.Visual.IsVisible = true;
         page.Open();
-        _segments.Set(Math.Min((int)tab, s_names.Length - 1));
+        _segments.Set(Math.Min((int)tab, _names.Length - 1));
         // В списке стран сразу печатают, а после него клавиатура возвращается к строке, которая его открыла.
         if (tab == SettingsTab.Countries) Focus(page.Stops.Last());
         else if (before == SettingsTab.Countries && tab == SettingsTab.Dates) Focus(page.Stops.ElementAt(1));
@@ -176,8 +176,8 @@ sealed class SettingsView
                 _focus?.Act();
                 break;
             case VIRTUAL_KEY.VK_LEFT or VIRTUAL_KEY.VK_RIGHT when _focus == _segmentsStop:
-                int index = Math.Min((int)Current, s_names.Length - 1) + (key == VIRTUAL_KEY.VK_LEFT ? -1 : 1);
-                if (index >= 0 && index < s_names.Length) Turn((SettingsTab)index);
+                int index = Math.Min((int)Current, _names.Length - 1) + (key == VIRTUAL_KEY.VK_LEFT ? -1 : 1);
+                if (index >= 0 && index < _names.Length) Turn((SettingsTab)index);
                 break;
             case VIRTUAL_KEY.VK_UP: Step(-1, isTab: false); break;
             case VIRTUAL_KEY.VK_DOWN: Step(1, isTab: false); break;

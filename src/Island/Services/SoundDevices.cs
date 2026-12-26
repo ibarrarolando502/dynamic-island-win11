@@ -103,7 +103,7 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
         string current = "";
         if (enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Console, out var main) >= 0 && main is not null)
         {
-            current = IdOf(main);
+            current = main.Id;
             CoreAudio.Release(main);
         }
         // Карты, в гнездо которых воткнут микрофон.
@@ -113,7 +113,7 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
             string name = Text(device, PropertyKey.FriendlyName);
             var (isPlugged, isInFront) = AudioJack.Of(device);
             bool hasMicrophone = isPlugged && talking.Contains(new SoundDevice("", name, default).Parts.Whose);
-            return (IdOf(device), new SoundTraits(name, Number(device, PropertyKey.FormFactor), Text(device, PropertyKey.Icon), isInFront, hasMicrophone));
+            return (device.Id, new SoundTraits(name, Number(device, PropertyKey.FormFactor), Text(device, PropertyKey.Icon), isInFront, hasMicrophone));
         });
         CoreAudio.Release(enumerator);
         return (found, current);
@@ -133,14 +133,6 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
             CoreAudio.Release(all);
             return found;
         }
-    }
-
-    static string IdOf(IMMDevice device)
-    {
-        if (device.GetId(out nint text) < 0) return "";
-        string id = new((char*)text);
-        PInvoke.CoTaskMemFree((void*)text);
-        return id;
     }
 
     static string Text(IMMDevice device, in PropertyKey key) => Read(device, key, static value => value.Type == PropertyValue.Text ? new string((char*)value.Content) : "") ?? "";

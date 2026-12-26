@@ -132,7 +132,7 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
         if (!isSeries && (_end?.Value ?? start.Value + _duration) < from.AddDays(-2)) return;
         var item = new IcsEvent(start, _end, _duration, _rule, [.. _dates.Where(date => IsNear(date.Start))])
         {
-            Title = ToLine(_title) is { Length: > 0 } title ? title : "Без названия",
+            Title = ToLine(_title) is { Length: > 0 } title ? title : L("Без названия", "Untitled"),
             Place = ToLine(_place),
             Excluded = [.. _excluded.Select(date => date.Start).Where(IsNear)],
         };

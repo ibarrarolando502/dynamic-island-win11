@@ -12,7 +12,7 @@ public static unsafe class WebpPhoto
     /// <param name="quality">0..100, как у JPEG.</param>
     public static byte[] Encode(byte[] bgra, int width, int height, int quality, CancellationToken cancel)
     {
-        if (width > MaxSide || height > MaxSide) throw new WorkException($"картинка шире {MaxSide} точек, а в WebP больше не помещается");
+        if (width > MaxSide || height > MaxSide) throw new WorkException(L($"картинка шире {MaxSide} точек, а в WebP больше не помещается", $"the picture is wider than {MaxSide} pixels, the most WebP can hold"));
         double part = quality / 100.0, linear = part < 0.75 ? part * 2 / 3 : 2 * part - 1;
         int step = Math.Clamp((int)(127 * (1 - Math.Cbrt(linear))), 0, 127);
         byte[] frame = new Frame(bgra, width, height, step, cancel).Encode();
@@ -836,7 +836,7 @@ public static unsafe class WebpPhoto
 
             var first = header.Finish();
             var second = numbers.Finish();
-            if (first.Length >= 1 << 19) throw new WorkException("картинка слишком велика для WebP");
+            if (first.Length >= 1 << 19) throw new WorkException(L("картинка слишком велика для WebP", "the picture is too big for WebP"));
             var frame = new byte[10 + first.Length + second.Length];
             int tag = 1 << 4 | first.Length << 5; // ключевой кадр, который видно
             (frame[0], frame[1], frame[2]) = ((byte)tag, (byte)(tag >> 8), (byte)(tag >> 16));

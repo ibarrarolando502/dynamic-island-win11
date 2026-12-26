@@ -13,41 +13,43 @@ public enum IslandAction
 
 public enum ActionGroup { Cards, Music, Levels, Island }
 
-/// <param name="Name">Как действие названо в настройках.</param>
-public sealed record ActionInfo(IslandAction Action, ActionGroup Group, string Name, KeyCombo? Default)
+public sealed record ActionInfo(IslandAction Action, ActionGroup Group, string Russian, string English, KeyCombo? Default)
 {
+    /// <summary>Как действие названо в настройках.</summary>
+    public string Name => L(Russian, English);
+
     const KeyModifiers Usual = KeyModifiers.Control | KeyModifiers.Alt;
 
     /// <summary>В том порядке, в котором они стоят в настройках.</summary>
     public static IReadOnlyList<ActionInfo> All { get; } =
     [
-        new(IslandAction.Player, ActionGroup.Cards, "Плеер", new(Usual, 'P')),
-        new(IslandAction.Calendar, ActionGroup.Cards, "Календарь", new(Usual, 'C')),
-        new(IslandAction.NewEvent, ActionGroup.Cards, "Новое событие", new(Usual, 'N')),
-        new(IslandAction.Timer, ActionGroup.Cards, "Таймер", new(Usual, 'T')),
-        new(IslandAction.Files, ActionGroup.Cards, "Файлы", new(Usual, 'F')),
-        new(IslandAction.Notifications, ActionGroup.Cards, "Уведомления", new(Usual, 'U')),
-        new(IslandAction.Favorites, ActionGroup.Cards, "Любимые треки", new(Usual, 'L')),
-        new(IslandAction.System, ActionGroup.Cards, "Показатели компьютера", new(Usual, 'S')),
-        new(IslandAction.PlayPause, ActionGroup.Music, "Играть или пауза", new(Usual, 0x0D)),
-        new(IslandAction.NextTrack, ActionGroup.Music, "Следующий трек", new(Usual, 0x27)),
-        new(IslandAction.PreviousTrack, ActionGroup.Music, "Предыдущий трек", new(Usual, 0x25)),
-        new(IslandAction.VolumeUp, ActionGroup.Levels, "Громче", new(Usual, 0x26)),
-        new(IslandAction.VolumeDown, ActionGroup.Levels, "Тише", new(Usual, 0x28)),
-        new(IslandAction.Mute, ActionGroup.Levels, "Выключить звук", null),
-        new(IslandAction.SoundDevice, ActionGroup.Levels, "Другое устройство звука", new(Usual, 'O')),
-        new(IslandAction.Microphone, ActionGroup.Levels, "Выключить микрофон", new(Usual, 'K')),
-        new(IslandAction.BrightnessUp, ActionGroup.Levels, "Ярче", new(Usual, 0x21)),
-        new(IslandAction.BrightnessDown, ActionGroup.Levels, "Темнее", new(Usual, 0x22)),
-        new(IslandAction.ToggleIsland, ActionGroup.Island, "Спрятать или показать остров", new(Usual, 'H')),
+        new(IslandAction.Player, ActionGroup.Cards, "Плеер", "Player", new(Usual, 'P')),
+        new(IslandAction.Calendar, ActionGroup.Cards, "Календарь", "Calendar", new(Usual, 'C')),
+        new(IslandAction.NewEvent, ActionGroup.Cards, "Новое событие", "New event", new(Usual, 'N')),
+        new(IslandAction.Timer, ActionGroup.Cards, "Таймер", "Timer", new(Usual, 'T')),
+        new(IslandAction.Files, ActionGroup.Cards, "Файлы", "Files", new(Usual, 'F')),
+        new(IslandAction.Notifications, ActionGroup.Cards, "Уведомления", "Notifications", new(Usual, 'U')),
+        new(IslandAction.Favorites, ActionGroup.Cards, "Любимые треки", "Favorite tracks", new(Usual, 'L')),
+        new(IslandAction.System, ActionGroup.Cards, "Показатели компьютера", "Computer stats", new(Usual, 'S')),
+        new(IslandAction.PlayPause, ActionGroup.Music, "Играть или пауза", "Play or pause", new(Usual, 0x0D)),
+        new(IslandAction.NextTrack, ActionGroup.Music, "Следующий трек", "Next track", new(Usual, 0x27)),
+        new(IslandAction.PreviousTrack, ActionGroup.Music, "Предыдущий трек", "Previous track", new(Usual, 0x25)),
+        new(IslandAction.VolumeUp, ActionGroup.Levels, "Громче", "Volume up", new(Usual, 0x26)),
+        new(IslandAction.VolumeDown, ActionGroup.Levels, "Тише", "Volume down", new(Usual, 0x28)),
+        new(IslandAction.Mute, ActionGroup.Levels, "Выключить звук", "Mute", null),
+        new(IslandAction.SoundDevice, ActionGroup.Levels, "Другое устройство звука", "Next sound device", new(Usual, 'O')),
+        new(IslandAction.Microphone, ActionGroup.Levels, "Выключить микрофон", "Mute the microphone", new(Usual, 'K')),
+        new(IslandAction.BrightnessUp, ActionGroup.Levels, "Ярче", "Brighter", new(Usual, 0x21)),
+        new(IslandAction.BrightnessDown, ActionGroup.Levels, "Темнее", "Dimmer", new(Usual, 0x22)),
+        new(IslandAction.ToggleIsland, ActionGroup.Island, "Спрятать или показать остров", "Hide or show the island", new(Usual, 'H')),
     ];
 
     public static string NameOf(ActionGroup group) => group switch
     {
-        ActionGroup.Cards => "Открыть",
-        ActionGroup.Music => "Музыка",
-        ActionGroup.Levels => "Звук и яркость",
-        _ => "Остров",
+        ActionGroup.Cards => L("Открыть", "Open"),
+        ActionGroup.Music => L("Музыка", "Music"),
+        ActionGroup.Levels => L("Звук и яркость", "Sound and brightness"),
+        _ => L("Остров", "Island"),
     };
 }
 

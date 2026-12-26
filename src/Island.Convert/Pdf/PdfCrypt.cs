@@ -20,7 +20,7 @@ sealed class PdfCrypt
     public static PdfCrypt Open(Dictionary<string, object?> info, byte[] id, Func<object?, object?> get)
     {
         T? Its<T>(Dictionary<string, object?> of, string name) => get(of.GetValueOrDefault(name)) is T value ? value : default;
-        if (Its<PdfName>(info, "Filter")?.Text != "Standard") throw new WorkException("файл защищён способом, который остров не знает");
+        if (Its<PdfName>(info, "Filter")?.Text != "Standard") throw new WorkException(L("файл защищён способом, который остров не знает", "the file is protected in a way the island does not know"));
         int version = (int)Its<double>(info, "V"), revision = (int)Its<double>(info, "R"), length = Its<double>(info, "Length") is > 0 and var bits ? (int)bits / 8 : 5;
         byte[] owner = Its<byte[]>(info, "O") ?? [], user = Its<byte[]>(info, "U") ?? [];
         bool isAes = false;
@@ -55,16 +55,16 @@ sealed class PdfCrypt
             check = Rc4(key, MD5.HashData([.. s_padding, .. id]));
             for (int i = 1; i < 20; i++) check = Rc4([.. key.Select(value => (byte)(value ^ i))], check);
         }
-        if (!user.AsSpan(0, Math.Min(user.Length, check.Length)).SequenceEqual(check)) throw new WorkException("файл открывается только с паролем");
+        if (!user.AsSpan(0, Math.Min(user.Length, check.Length)).SequenceEqual(check)) throw new WorkException(L("файл открывается только с паролем", "the file needs a password"));
         return new(key, isAes, false);
     }
 
     /// <summary>Файлы с AES-256: ключ лежит в самом файле, зашифрованный паролем.</summary>
     static byte[] NewKey(Dictionary<string, object?> info, byte[] user, int revision, byte[] wrapped)
     {
-        if (user.Length < 48 || wrapped.Length < 32) throw new WorkException("файл защищён, а его защита повреждена");
+        if (user.Length < 48 || wrapped.Length < 32) throw new WorkException(L("файл защищён, а его защита повреждена", "the file is protected and its protection is damaged"));
         byte[] Hash(ReadOnlySpan<byte> salt) => revision == 5 ? SHA256.HashData(salt) : Harden(salt);
-        if (!Hash(user.AsSpan(32, 8)).AsSpan().SequenceEqual(user.AsSpan(0, 32))) throw new WorkException("файл открывается только с паролем");
+        if (!Hash(user.AsSpan(32, 8)).AsSpan().SequenceEqual(user.AsSpan(0, 32))) throw new WorkException(L("файл открывается только с паролем", "the file needs a password"));
         using var aes = Aes.Create();
         aes.Key = Hash(user.AsSpan(40, 8));
         return aes.DecryptCbc(wrapped.AsSpan(0, 32), new byte[16], PaddingMode.None);

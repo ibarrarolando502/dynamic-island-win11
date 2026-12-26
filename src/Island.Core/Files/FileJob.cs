@@ -38,9 +38,9 @@ public sealed class FileJobReport(FileJobKind kind, int count)
     public IReadOnlyList<string> Temporary => _isFinished ? [] : _temporary;
     /// <summary>Куда перемещали.</summary>
     public string? Folder => _folder;
-    static string Doing(FileJobKind kind) => kind switch { FileJobKind.Zip => "Собираю архив", FileJobKind.Move => "Перемещаю", _ => "Преобразую" };
+    static string Doing(FileJobKind kind) => kind switch { FileJobKind.Zip => L("Собираю архив", "Zipping"), FileJobKind.Move => L("Перемещаю", "Moving"), _ => L("Преобразую", "Converting") };
 
-    public FileJob Start(bool isChoosing) => new(kind, isChoosing ? FileJobState.Choosing : FileJobState.Running, isChoosing ? "Выберите папку" : Doing(kind), "");
+    public FileJob Start(bool isChoosing) => new(kind, isChoosing ? FileJobState.Choosing : FileJobState.Running, isChoosing ? L("Выберите папку", "Choose a folder") : Doing(kind), "");
 
     /// <summary>Если строка о том, что файл переехал, — откуда и куда; второе пустое, если новое место помощник не нашёл.</summary>
     public static (string From, string To)? Move(string line) => line.Split('\t') is ["moved", var from, .. var rest] ? (from, rest is [var to, ..] ? to : "") : null;
@@ -71,21 +71,21 @@ public sealed class FileJobReport(FileJobKind kind, int count)
     {
         _isCanceled |= isStopped;
         if (_isCanceled && _made.Count + _moved.Count == 0) return null;
-        if (!_isFinished && !_isCanceled) _failed.Add(("", "что-то пошло не так, помощник закрылся посреди дела"));
+        if (!_isFinished && !_isCanceled) _failed.Add(("", L("что-то пошло не так, помощник закрылся посреди дела", "something went wrong, the helper quit halfway")));
         string why = _failed.Count == 0 ? "" : _failed[0] is { Name.Length: > 0 } one ? $"{FileNames.Short(one.Name, 30)}: {one.Reason}" : Capital(_failed[0].Reason);
         if (kind == FileJobKind.Move)
         {
             string folder = FileNames.Short(FileNames.NameOf(_folder ?? ""), 24);
             return _moved.Count == 0
-                ? _failed.Count == 0 ? null : new(kind, FileJobState.Failed, "Не переместилось", why, Result: null) // в окне проводника на всё ответили «Пропустить»
-                : new(kind, FileJobState.Done, _moved.Count == count ? $"Перемещено в «{folder}»" : $"Перемещено {_moved.Count} из {count} в «{folder}»", why.Length > 0 ? why : Count(_moved.Count), Result: _folder);
+                ? _failed.Count == 0 ? null : new(kind, FileJobState.Failed, L("Не переместилось", "Couldn't move"), why, Result: null) // в окне проводника на всё ответили «Пропустить»
+                : new(kind, FileJobState.Done, _moved.Count == count ? L($"Перемещено в «{folder}»", $"Moved to “{folder}”") : L($"Перемещено {_moved.Count} из {count} в «{folder}»", $"Moved {_moved.Count} of {count} to “{folder}”"), why.Length > 0 ? why : Count(_moved.Count), Result: _folder);
         }
-        if (_made.Count == 0) return new(kind, FileJobState.Failed, kind == FileJobKind.Zip ? "Архив не собрался" : "Не получилось", why);
+        if (_made.Count == 0) return new(kind, FileJobState.Failed, kind == FileJobKind.Zip ? L("Архив не собрался", "Couldn't make the archive") : L("Не получилось", "It didn't work"), why);
         string made = _made.Count == 1 ? FileNames.NameOf(_made[0]) : Count(_made.Count);
-        return new(kind, FileJobState.Done, _isCanceled ? "Остановлено, но кое-что готово" : kind == FileJobKind.Zip ? "Архив готов" : _failed.Count > 0 ? $"Готово, кроме {_failed.Count}" : "Готово", why.Length > 0 ? why : made, Result: _made[0]);
+        return new(kind, FileJobState.Done, _isCanceled ? L("Остановлено, но кое-что готово", "Stopped, but some of it is done") : kind == FileJobKind.Zip ? L("Архив готов", "Archive ready") : _failed.Count > 0 ? L($"Готово, кроме {_failed.Count}", $"Done, except {_failed.Count}") : L("Готово", "Done"), why.Length > 0 ? why : made, Result: _made[0]);
     }
 
-    static string Count(int count) => DayText.Count(count, "файл", "файла", "файлов");
+    static string Count(int count) => DayText.Count(count, "файл", "файла", "файлов", "file", "files");
 
     static string Capital(string text) => text.Length > 0 ? char.ToUpperInvariant(text[0]) + text[1..] : text;
 }

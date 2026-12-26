@@ -57,7 +57,7 @@ static class PictureFile
         {
             Job.Cancel.ThrowIfCancellationRequested();
             var frame = Wait(decoder.GetFrameAsync((uint)i));
-            if ((long)frame.PixelWidth * frame.PixelHeight > 500_000_000) throw new WorkException("картинка слишком велика");
+            if ((long)frame.PixelWidth * frame.PixelHeight > 500_000_000) throw new WorkException(L("картинка слишком велика", "the picture is too big"));
             // Снимок, сделанный боком, поворачивается, а цвета с широким охватом приводятся к обычным.
             var data = Wait(frame.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb));
             return new Pixels(data.DetachPixelData(), (int)frame.OrientedPixelWidth, (int)frame.OrientedPixelHeight);

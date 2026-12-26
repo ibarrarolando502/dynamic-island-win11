@@ -20,6 +20,6 @@ public sealed record Holiday(DateTime Day, string Name, HolidayKind Kind)
 
     /// <summary>Что о нём стоит знать, кроме названия.</summary>
     public string Note =>
-        (Kind.HasFlag(HolidayKind.Regional) ? "Праздник, выходной не во всей стране" : Kind.HasFlag(HolidayKind.Short) ? "Праздник, сокращённый день" : "Официальный праздник")
-        + (Kind.HasFlag(HolidayKind.Tentative) ? ", дата может измениться" : "");
+        (Kind.HasFlag(HolidayKind.Regional) ? L("Праздник, выходной не во всей стране", "Holiday, not a day off everywhere") : Kind.HasFlag(HolidayKind.Short) ? L("Праздник, сокращённый день", "Holiday, shorter working day") : L("Официальный праздник", "Public holiday"))
+        + (Kind.HasFlag(HolidayKind.Tentative) ? L(", дата может измениться", ", the date may change") : "");
 }

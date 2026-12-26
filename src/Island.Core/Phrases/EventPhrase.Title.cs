@@ -80,7 +80,7 @@ public sealed partial class EventPhrase
         int start = Array.IndexOf(cut, false);
         bool isMeasured = used.Exists(match => match is { Kind: Kind.Length } && match.To == start); // «сорок минут йоги»
         string title = _words.Without(cut);
-        if (title.Length == 0) return (isReminder ? "Напоминание" : "Событие", isReminder);
+        if (title.Length == 0) return (isReminder ? L("Напоминание", "Reminder") : L("Событие", "Event"), isReminder);
         // Будильник и таймер звонят один раз и часа не длятся.
         bool isAlarm = _words.Is(start, "будильник", "таймер", "разбуди", "разбудите") || _words.Is(start, "разбудить") && Array.IndexOf(cut, false, start + 1) is var whom && (whom < 0 || _words.Is(whom, "меня")); // «разбудить сына» — уже дело
         isReminder |= isAlarm;

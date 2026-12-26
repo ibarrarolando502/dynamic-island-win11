@@ -1,6 +1,6 @@
 ﻿<#
 Собирает выпуск: установщик, подписанное описание для автоматического обновления и архив. Всё ложится в свою папку, dist\v1.0.1.
-    powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.0.1 -News "Что нового, одной-двумя фразами"
+    powershell -ExecutionPolicy Bypass -File release.ps1 -Version 1.0.1 -News "Что нового, одной-двумя фразами" -NewsEnglish "The same in English"
 Чтобы сразу выложить его на GitHub, добавьте -Publish; вход берётся тот же, с которым работает git push. Уже собранное выкладывают -Publish -NoBuild.
 Если выкладывали руками на сайте, проверьте, увидят ли его острова: release.ps1 -Check. Эта команда ничего не собирает и не меняет.
 
@@ -10,6 +10,7 @@
 param(
     [string]$Version = '',
     [string]$News = '',
+    [string]$NewsEnglish = '',
     [string]$Repository = '',
     [string]$Output = '',
     [string]$KeyFile = (Join-Path $env:APPDATA 'DynamicIsland-release\signing.key'),
@@ -180,7 +181,7 @@ try {
     [IO.File]::WriteAllText($licenses, $terms, (New-Object Text.UTF8Encoding $true))
 
     # Описание для обновления
-    $signed = "version $name`nsha256 $((Get-FileHash $setup -Algorithm SHA256).Hash)`n" + $(if ($News) { ($News -replace "`r", '') + "`n" })
+    $signed = "version $name`nsha256 $((Get-FileHash $setup -Algorithm SHA256).Hash)`n" + $(if ($News) { ($News -replace "`r", '') + "`n" }) + $(if ($NewsEnglish) { "en: " + ($NewsEnglish -replace '\s+', ' ') + "`n" }) # остров покажет ту строку, что на его языке
     $signer = New-Object Security.Cryptography.ECDsaCng $key
     $signer.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
     $signature = [Convert]::ToBase64String($signer.SignData($utf8.GetBytes($signed)))
@@ -189,7 +190,7 @@ try {
 
     # Архив
     Remove-Item $zip -ErrorAction SilentlyContinue
-    Compress-Archive -Path $setup, (Join-Path $PSScriptRoot 'packaging\Прочти меня.txt'), $licenses -DestinationPath $zip -CompressionLevel Optimal
+    Compress-Archive -Path $setup, (Join-Path $PSScriptRoot 'packaging\Прочти меня.txt'), (Join-Path $PSScriptRoot 'packaging\Read me.txt'), $licenses -DestinationPath $zip -CompressionLevel Optimal
 } finally { Remove-Item $work -Recurse -Force -Confirm:$false -ErrorAction SilentlyContinue }
 
 } # NoBuild
@@ -206,8 +207,8 @@ if (-not $Publish) {
 # Выкладывается только то, что сходится само с собой: выпуск этой версии, а описание — об этом установщике.
 $lines = [IO.File]::ReadAllText($note) -split "`n"
 if ($lines[0] -ne "version $name" -or $lines[1] -ne "sha256 $((Get-FileHash $setup -Algorithm SHA256).Hash)") { throw "В $Output лежат файлы из разных сборок. Соберите выпуск заново." }
-$News = (($lines | Select-Object -Skip 2 | Where-Object { $_ -and $_ -notlike 'signature *' }) -join "`n")
-$about = "$(if ($News) { "$News`n`n" })Скачайте **DynamicIslandSetup.exe** и запустите. Windows предупредит, что программа ей незнакома: нажмите «Подробнее», потом «Выполнить в любом случае». Нужна Windows 11 22H2 или новее, x64.`n`nУ кого остров уже стоит, тот обновится сам: в течение дня или сразу, если в настройках щёлкнуть по строке с версией.`n`nФайл update.txt нужен самому острову, чтобы обновляться."
+$News = (($lines | Select-Object -Skip 2 | Where-Object { $_ -and $_ -notlike 'signature *' }) -join "`n`n") -replace '(?m)^en: ', ''
+$about = "$(if ($News) { "$News`n`n" })Скачайте **DynamicIslandSetup.exe** и запустите. Windows предупредит, что программа ей незнакома: нажмите «Подробнее», потом «Выполнить в любом случае». Нужна Windows 11 22H2 или новее, x64.`n`nУ кого остров уже стоит, тот обновится сам: в течение дня или сразу, если в настройках щёлкнуть по строке с версией.`n`nФайл update.txt нужен самому острову, чтобы обновляться.`n`n---`n`nDownload **DynamicIslandSetup.exe** and run it. Windows will warn that it does not know the program: click **More info**, then **Run anyway**. Needs Windows 11 22H2 or later, x64. The language is chosen in the settings."
 
 $api = "https://api.github.com/repos/$Repository/releases"
 $release = @(Invoke-GitHub GET "$($api)?per_page=100") | ForEach-Object { $_ } | Where-Object { $_.tag_name -eq "v$name" } | Select-Object -First 1 # начатый в прошлый раз или созданный на сайте без файлов

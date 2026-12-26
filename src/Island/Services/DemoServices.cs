@@ -42,7 +42,7 @@ static class DemoServices
         });
         alarm.Due = Clock.Now + script[0].Pause;
         var shelf = new Shelf();
-        return new(media, volume, brightness, new Microphone(), new Devices(), new Stars(), power, new Spectrum(), new Calendar(), new HolidaysOfYear(), notifications, shelf, new Jobs(shelf), new Monitor(), new Actions());
+        return new(media, volume, new Loudness(), brightness, new Microphone(), new Devices(), new Stars(), power, new Spectrum(), new Calendar(), new HolidaysOfYear(), notifications, shelf, new Jobs(shelf), new Monitor(), new Actions());
     }
 
     sealed class Media : IMediaService
@@ -152,6 +152,20 @@ static class DemoServices
         {
             IsMuted = !IsMuted;
             Changed?.Invoke();
+        }
+    }
+
+    /// <summary>Своя громкость показного плеера: общей она не меняет.</summary>
+    sealed class Loudness : IPlayerVolume
+    {
+        public float? Level { get; private set; } = 1;
+        public bool IsMuted => false;
+        public event Action? Answered;
+
+        public void Step(MediaSnapshot media, float by)
+        {
+            Level = Math.Clamp(Level!.Value + by, 0, 1);
+            Answered?.Invoke();
         }
     }
 

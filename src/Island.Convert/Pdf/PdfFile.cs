@@ -23,7 +23,7 @@ sealed class PdfFile
     public PdfFile(byte[] data)
     {
         _data = data;
-        if (Find("%PDF-"u8, 0, Math.Min(data.Length, 4096)) < 0) throw new WorkException("это не PDF");
+        if (Find("%PDF-"u8, 0, Math.Min(data.Length, 4096)) < 0) throw new WorkException(L("это не PDF", "this is not a PDF"));
         try { ReadPlaces(); }
         catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException or InvalidCastException) { _places.Clear(); }
         if (_places.Count == 0 || Get<Dictionary<string, object?>>(_trailer, "Root") is not { } root || Get<Dictionary<string, object?>>(root, "Pages") is null) Rebuild();
@@ -138,7 +138,7 @@ sealed class PdfFile
         for (int i = trailers.Count - 1; i >= 0; i--)
             foreach (var (name, value) in trailers[i])
                 if (name != "Root" || Get(value) is Dictionary<string, object?>) _trailer.TryAdd(name, value);
-        if (Get<Dictionary<string, object?>>(_trailer, "Root") is null) throw new WorkException("файл PDF повреждён");
+        if (Get<Dictionary<string, object?>>(_trailer, "Root") is null) throw new WorkException(L("файл PDF повреждён", "the PDF is damaged"));
     }
 
     // ---- Объекты ----

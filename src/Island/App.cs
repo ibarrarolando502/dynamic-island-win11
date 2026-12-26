@@ -3,6 +3,7 @@ using Island.Core;
 using Island.Core.Calendars;
 using Island.Core.Files;
 using Island.Core.Keys;
+using Island.Core.Phrases;
 using Island.Interop;
 using Island.Rendering;
 using Island.Services;
@@ -227,6 +228,7 @@ sealed class App : IDisposable
             ShowLevel(IslandMode.Volume);
             Refresh();
         };
+        services.PlayerVolume.Answered += OnPlayerVolumeAnswered;
         services.Brightness.Loaded += OnBrightnessLoaded;
         services.Brightness.Changed += () =>
         {
@@ -258,6 +260,7 @@ sealed class App : IDisposable
         _toasts.Gone += OnToastGone;
         _window.SessionEnding += services.Notifications.Flush;
 
+        (EventPhrase.IsMonthFirst, EventPhrase.IsTwelveHour) = (WindowsLook.IsMonthFirst, WindowsLook.IsTwelveHour);
         ApplySettings();
         if (isDemo) return;
         if (!_settings.HasSeenTips || _settings.Version != Setup.Installer.Version) _greet.Due = Clock.Now + GreetDelay;
@@ -340,6 +343,11 @@ sealed class App : IDisposable
         double viewNext = view.Update(now);
         if (mode != IslandMode.Hidden && !_model.IsTucked) next = Math.Min(next, viewNext); // часам, которых не видно, незачем просыпаться каждую минуту
         bool isMoving = _stage.Show(view, _model.IsPointerOver, now);
+        if (view is QuietView quiet)
+        {
+            Aim(_model.IsPointerOver ? AimAt(_pointer) : null); // сменилось название или кончился отсчёт, и под неподвижным курсором теперь другое
+            quiet.Light(_model.IsPointerOver ? _stage.ToContent(_pointer) : null, _aimed);
+        }
         if (mode != IslandMode.Hidden) isMoving |= _stage.Tuck(_model.IsTucked, _model.IsPointerOver, _window.Lift, now);
         if (isMoving) UpdateHitShape();
         _window.LetsClicksThrough = _model.LetsClicksThrough;
@@ -452,7 +460,7 @@ sealed class App : IDisposable
                 _greet.Due = now + NewsDelay;
                 return;
             }
-            Say(new(PeekKind.Updated, $"Остров обновлён до {Setup.Installer.Version}", Setup.Updates.News));
+            Say(new(PeekKind.Updated, L($"Остров обновлён до {Setup.Installer.Version}", $"Island updated to {Setup.Installer.Version}"), Setup.Updates.News));
         }
         if (!_isDemo) (_settings.HasSeenTips, _settings.Version, _settings.TriedUpdate) = (true, Setup.Installer.Version, null);
         Refresh();
@@ -484,6 +492,22 @@ sealed class App : IDisposable
         _services.Volume.Step(steps * VolumeStep);
     }
 
+    /// <summary>Колесо над плеером меняет громкость программы, из которой идёт музыка, а общую Windows — только клавиши.</summary>
+    void ChangePlayerVolume(int steps)
+    {
+        if (_services.Media.Current is { } media) _services.PlayerVolume.Step(media, steps * VolumeStep);
+    }
+
+    void OnPlayerVolumeAnswered()
+    {
+        if (_model.Mode != IslandMode.Panel || Panel!.Current != CardKind.Player) return; // плеер успели закрыть или сменить другой карточкой
+        var volume = _services.PlayerVolume;
+        // У общей громкости на этом месте динамик, а здесь нота: по ней видно, что меняется только музыка.
+        if (volume.Level is { } level) Panel.ShowLevel(Icons.Music, level, volume.IsMuted, Clock.Now + IslandModel.VolumeDuration);
+        else Note(Icons.Music, _services.Media.Current is { IsPlaying: true } ? L("Громкость этого плеера не меняется", "This player's volume can't be changed") : L("Громкость меняется, пока играет музыка", "Volume can be changed while music is playing"));
+        Refresh();
+    }
+
     void ChangeBrightness(int steps)
     {
         double now = Clock.Now;
@@ -509,7 +533,7 @@ sealed class App : IDisposable
         int steps = _wantedBrightness;
         (_wantedBrightness, _brightnessAt) = (0, Clock.Now);
         if (steps != 0 && _services.Brightness.Level is not null) ChangeBrightness(steps);
-        else if (steps != 0) Say(new(PeekKind.Brightness, "Яркость не меняется", "Монитор не отвечает"));
+        else if (steps != 0) Say(new(PeekKind.Brightness, L("Яркость не меняется", "Brightness can't be changed"), L("Монитор не отвечает", "The monitor isn't responding")));
         Refresh();
     }
 
@@ -532,7 +556,7 @@ sealed class App : IDisposable
         var microphone = _services.Microphone;
         bool isMuted = microphone.IsAvailable && !microphone.IsMuted; // каким он станет: сама Windows ответит чуть позже
         if (microphone.IsAvailable) microphone.ToggleMute();
-        Say(new(PeekKind.Microphone, !microphone.IsAvailable ? "Микрофона нет" : isMuted ? "Микрофон выключен" : "Микрофон включён", isMuted ? "Вас не слышно" : ""));
+        Say(new(PeekKind.Microphone, !microphone.IsAvailable ? L("Микрофона нет", "No microphone") : isMuted ? L("Микрофон выключен", "Microphone off") : L("Микрофон включён", "Microphone on"), isMuted ? L("Вас не слышно", "Nobody can hear you") : ""));
     }
 
     void OnSoundDeviceChanged()
@@ -541,7 +565,7 @@ sealed class App : IDisposable
         if (_devicesAsked > 0 && !(_model.Mode == IslandMode.Panel && Panel!.Current == CardKind.Player))
         {
             var device = _services.Devices.Current;
-            Say(new(PeekKind.SoundDevice, device?.Name ?? "Устройств звука нет", device is null ? "" : _services.Devices.CanSwitch ? "Звук теперь здесь" : "Другого устройства нет", Device: device?.Kind ?? default));
+            Say(new(PeekKind.SoundDevice, device?.Name ?? L("Устройств звука нет", "No sound devices"), device is null ? "" : _services.Devices.CanSwitch ? L("Звук теперь здесь", "Sound now plays here") : L("Другого устройства нет", "There is no other device"), Device: device?.Kind ?? default));
         }
         _devicesAsked = Math.Max(0, _devicesAsked - 1);
         Refresh();
@@ -613,6 +637,14 @@ sealed class App : IDisposable
     void ApplySettings()
     {
         if (!_isDemo && Log.Start("остров")) Task.Run(SystemReport.Write);
+        if (_settings.IsEnglish is var isEnglish && isEnglish != IsEnglish)
+        {
+            IsEnglish = isEnglish;
+            _model.Close(); // надписи на картинке уже нарисованы, и собрать её нужно заново, как под другой масштаб
+            Refresh();
+            _stage = CreateStage();
+            _tray.Rename();
+        }
         _model.OpensOnHover = _settings.OpensOnHover;
         _showsNotifications = _settings.ShowNotifications;
         TakeKeys();
@@ -745,7 +777,7 @@ sealed class App : IDisposable
 
     Card CreateCard(CardKind kind) => kind switch
     {
-        CardKind.Player => new PlayerCard(_painter, _services.Media, _services.Devices) { ChangeVolume = ChangeVolume, Say = Note },
+        CardKind.Player => new PlayerCard(_painter, _services.Media, _services.Devices) { ChangeVolume = ChangePlayerVolume, Say = Note },
         CardKind.Timer => new TimerCard(_painter, _timer, _settings, TakeKeyboard, CloseCard),
         CardKind.Files => new FilesCard(_painter, _services.Shelf, _services.Jobs, DragOut, TakeKeyboard),
         CardKind.System => new SystemCard(_painter, _services.Monitor),
@@ -805,6 +837,7 @@ sealed class App : IDisposable
     void OnSettingsChanged()
     {
         WindowsLook.Reload();
+        (EventPhrase.IsMonthFirst, EventPhrase.IsTwelveHour) = (WindowsLook.IsMonthFirst, WindowsLook.IsTwelveHour);
         if (_model.Mode == IslandMode.Panel) _services.Holidays.Refresh(); // сменили страну; закрытой панели они пока ни к чему
         _services.Calendar.Refresh(); // перевели часы или сменили пояс: времена событий нужно пересчитать
         Refresh();
@@ -847,12 +880,7 @@ sealed class App : IDisposable
         bool entered = !_model.IsPointerOver;
         _model.PointerEnter(Clock.Now);
         bool changed = _model.Mode == IslandMode.Panel && _stillAt is null && Panel!.PointerMoved(_stage.ToContent(point));
-        if (_model.Mode != IslandMode.Panel && AimAt(point) is var aimed && aimed != _aimed) // перешли на другую часть острова, и карточка нужна другая
-        {
-            _aimed = aimed;
-            _model.Restart(Clock.Now);
-            entered = true;
-        }
+        entered |= _model.Mode != IslandMode.Panel && Aim(AimAt(point));
         entered |= _model.Linger(_filesPressedAt is not null || !_drop.AcceptsDrop, Clock.Now); // пока стопку держат или уносят, карточка не должна выскочить из-под руки
         if (_filesPressedAt is { } start && Vector2.Distance(point, start) >= DragDistance)
         {
@@ -882,13 +910,18 @@ sealed class App : IDisposable
         Refresh();
     }
 
-    /// <summary>У файлов и отсчёта на свёрнутом острове свои места. Когда он задвинут за край, отсчёта не видно, и целиться в него нечем.</summary>
-    CardKind? AimAt(Vector2 point)
+    /// <summary>Под курсором другая часть острова: раскрыться теперь должна её карточка, и ожидание начинается сначала.</summary>
+    /// <returns>false, если часть та же.</returns>
+    bool Aim(CardKind? card)
     {
-        if (_model.Mode == IslandMode.Hidden || ViewFor(_model.Mode) is not QuietView view) return null;
-        var at = _stage.ToContent(point);
-        return view.IsOverFiles(at, _model.IsTucked) ? CardKind.Files : !_model.IsTucked && view.IsOverTimer(at) ? CardKind.Timer : null;
+        if (card == _aimed) return false;
+        _aimed = card;
+        _model.Restart(Clock.Now);
+        return true;
     }
+
+    /// <summary>У файлов и отсчёта на свёрнутом острове свои места.</summary>
+    CardKind? AimAt(Vector2 point) => _model.Mode != IslandMode.Hidden && ViewFor(_model.Mode) is QuietView view ? view.At(_stage.ToContent(point), _model.IsTucked) : null;
 
     /// <summary>
     /// Стопку хотели взять, но карточка с файлами успела раскрыться раньше, чем нажали. Нажатие всё равно относится к стопке: потянут — унесут всю.
@@ -1015,7 +1048,7 @@ sealed class App : IDisposable
         _keptUntil = Clock.Now + KeptTime;
         _model.AwaitFiles(_keptUntil);
         if (_services.Shelf.Add(paths)) _services.Shelf.Load(); // картинка верхнего файла видна и на свёрнутом острове
-        else ShowPeek(new(PeekKind.FilesRefused, "Файлы не поместились", $"На острове помещается не больше {ShelfService.Capacity} файлов"), Clock.Now);
+        else ShowPeek(new(PeekKind.FilesRefused, L("Файлы не поместились", "The files didn't fit"), L($"На острове помещается не больше {ShelfService.Capacity} файлов", $"The island holds up to {ShelfService.Capacity} files")), Clock.Now);
         Refresh();
         _window.TrackLeave(); // пока файлы тащили, за мышью следила другая программа
     }
@@ -1320,11 +1353,11 @@ sealed class App : IDisposable
     /// <summary>Меню значка в трее. У самого острова меню нет.</summary>
     IEnumerable<MenuItem> CreateMenu() =>
     [
-        new("Настройки", _services.Actions.OpenSettings),
-        new("Подсказки", () => Open(CardKind.Tips, Clock.Now)),
-        new(_isHiddenByUser ? "Показать остров" : "Спрятать остров", () => SetHiddenByUser(!_isHiddenByUser)),
+        new(L("Настройки", "Settings"), _services.Actions.OpenSettings),
+        new(L("Подсказки", "Tips"), () => Open(CardKind.Tips, Clock.Now)),
+        new(_isHiddenByUser ? L("Показать остров", "Show the island") : L("Спрятать остров", "Hide the island"), () => SetHiddenByUser(!_isHiddenByUser)),
         MenuItem.Separator,
-        new("Выход", _loop.Quit),
+        new(L("Выход", "Quit"), _loop.Quit),
     ];
 
     public void Dispose()

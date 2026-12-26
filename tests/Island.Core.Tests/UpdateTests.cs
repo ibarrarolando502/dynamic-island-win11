@@ -51,4 +51,13 @@ public class UpdateTests
         Assert.True(Update.Normal(new(1, 0, 1)) > Update.Normal(new(1, 0)));
         Assert.True(Update.Normal(new(1, 10)) > Update.Normal(new(1, 9, 9)));
     }
+
+    [Fact]
+    public void News_without_a_translation_is_shown_as_it_is()
+    {
+        Assert.Equal("Плеер стал лучше\nИ таймер", Update.InTongue("Плеер стал лучше\nИ таймер"));
+        Assert.Equal("Плеер стал лучше", Update.InTongue("Плеер стал лучше\nen: The player is better"));
+        Assert.Equal("The player is better", Update.InTongue("en: The player is better")); // русского нет, но сказать что-то нужно
+        Assert.Equal("", Update.InTongue(""));
+    }
 }

@@ -44,7 +44,7 @@ static class Updates
     // ---- Остров и настройки ----
 
     /// <summary>Что нового в этой версии, если остров поставил её сам.</summary>
-    public static string News => new AppSettings().TriedUpdate?.Split('\n', 2) is [var version, var news] && version == Installer.Version ? news : "";
+    public static string News => new AppSettings().TriedUpdate?.Split('\n', 2) is [var version, var news] && version == Installer.Version ? Update.InTongue(news) : "";
 
     /// <summary>Спрашивает помощника. Это секунды, а если есть что качать, то и минуты: поток интерфейса ждать не должен.</summary>
     /// <param name="isAsked">Проверить просит человек: тогда годится и версия, которая в прошлый раз не встала.</param>

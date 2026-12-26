@@ -479,9 +479,10 @@ internal sealed class MediaService : IMediaService, IDisposable
         var position = duration > TimeSpan.Zero && _position > duration ? duration : _position;
         return new MediaSnapshot
         {
-            Title = _track.Title.Length > 0 ? _track.Title : "Без названия",
+            Title = _track.Title.Length > 0 ? _track.Title : L("Без названия", "Untitled"),
             Artist = _track.Artist,
             Cover = _cover,
+            App = reading.App,
             IsPlaying = _playing,
             CanPlayPause = reading.CanPlayPause,
             CanNext = reading.CanNext,

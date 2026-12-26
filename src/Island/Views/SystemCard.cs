@@ -1,9 +1,10 @@
 using Island.Core;
+using Island.Interop;
 using Island.Rendering;
 
 namespace Island.Views;
 
-/// <summary>Показатели компьютера одной строкой: четыре числа и что они значат.</summary>
+/// <summary>Показатели компьютера одной строкой: четыре числа и коротко, что они значат. Числа разной длины, поэтому стоят они посередине своих столбцов: иначе справа оставалась бы пустота.</summary>
 sealed class SystemCard : Card
 {
     const float Side = 27, Column = (Width - 2 * Side) / 4;
@@ -19,8 +20,8 @@ sealed class SystemCard : Card
         _monitor = monitor;
         for (int i = 0; i < _numbers.Length; i++)
         {
-            _numbers[i] = Label(s_number, Side + i * Column, 26, Column - 6, 26);
-            _names[i] = Label(TextStyle.Caption, Side + i * Column, 53, Column - 6, 20);
+            _numbers[i] = Label(s_number, Side + i * Column, 26, Column, 26, TextAlignment.Center);
+            _names[i] = Label(TextStyle.Caption, Side + i * Column, 53, Column, 20, TextAlignment.Center);
         }
     }
 
@@ -35,10 +36,10 @@ sealed class SystemCard : Card
     public override double Update(double now)
     {
         if (now >= _nextRead) (_sample, _nextRead) = (_monitor.Read(), now + 1);
-        Set(0, $"{Math.Round(_sample.Cpu * 100)} %", "Процессор");
-        Set(1, UnitText.Gigabytes(_sample.UsedMemory), "Память");
-        Set(2, _sample.GpuTemperature is { } degrees ? $"{Math.Round(degrees)} °C" : _sample.Gpu is { } load ? $"{Math.Round(load * 100)} %" : "—", "Видеокарта");
-        Set(3, UnitText.Speed(_sample.Download), "Из сети");
+        Set(0, $"{Math.Round(_sample.Cpu * 100)} %", L("ЦПУ", "CPU"));
+        Set(1, UnitText.Gigabytes(_sample.UsedMemory), L("ОЗУ", "RAM"));
+        Set(2, _sample.GpuTemperature is { } degrees ? $"{Math.Round(degrees)} °C" : _sample.Gpu is { } load ? $"{Math.Round(load * 100)} %" : "—", L("ГПУ", "GPU"));
+        Set(3, UnitText.Speed(_sample.Download), L("Сеть", "Network"));
         return _nextRead;
 
         void Set(int place, string number, string name)

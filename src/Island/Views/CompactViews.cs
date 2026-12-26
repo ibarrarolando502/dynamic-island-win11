@@ -9,68 +9,143 @@ namespace Island.Views;
 
 // Свёрнутый остров: чёрная капсула, в ней значок или картинка и одна надпись. Уровни показывает такая же тонкая полоса, как в плеере.
 
-/// <summary>То, что остров показывает подолгу: часы, музыку, отсчёт. Справа лежат файлы, если их сюда положили: за стопку их и забирают, а если задержать на ней курсор, раскроются они.</summary>
-abstract class QuietView(Painter painter, IShelfService? shelf) : View(painter, new(120, Capsule.CompactHeight))
+/// <summary>
+/// То, что остров показывает подолгу. Частей в нём до трёх, и слева направо они всегда идут в одном порядке: музыка или часы, отсчёт, файлы. Внутри части всё стоит вплотную, между частями — просвет,
+/// и раскрывается каждая своей карточкой. Под курсором видно, какой: остальные части притихают. За стопку файлов их ещё и забирают.
+/// </summary>
+abstract class QuietView : View
 {
     protected const float Side = 16;
-    const float PictureSize = 24, PictureTop = (Capsule.CompactHeight - PictureSize) / 2, StackGap = 12, StackSide = 8;
+    /// <summary>Просвет между частями. Внутри части он вдвое уже, иначе непонятно, что к чему относится.</summary>
+    protected const float PartGap = 18;
+    const float PictureSize = 24, PictureTop = (Capsule.CompactHeight - PictureSize) / 2, StackSide = 8;
+    /// <summary>Самое большее, сколько частей бывает на острове.</summary>
+    const int MaxParts = 3;
     static readonly TextStyle s_count = TextStyle.Counter(13);
 
-    ContainerVisual? _stack;
+    readonly IShelfService? _shelf;
+    readonly List<Part> _parts = []; // слева направо, и те, которых сейчас не видно
+    readonly Part _main;
+    Part? _files;
     PictureView? _back, _front;
     TextLabel? _count;
-    float _stackLeft = float.PositiveInfinity;
+
+    /// <param name="shelf">null — файлов здесь не бывает.</param>
+    protected QuietView(Painter painter, IShelfService? shelf) : base(painter, new(120, Capsule.CompactHeight))
+    {
+        _shelf = shelf;
+        _main = AddPart(null); // своей карточки у неё нет: чем раскрыться, решает остров, он мог помнить и ту, с которой курсор только что соскользнул
+        _main.Show(0);
+    }
+
+    /// <summary>Часть острова со своей карточкой.</summary>
+    protected sealed class Part(Painter painter, CardKind? card)
+    {
+        bool _isAside;
+
+        public CardKind? Card => card;
+        public ContainerVisual Visual { get; } = painter.Compositor.CreateContainerVisual();
+        /// <summary>Где она начинается; бесконечность, если её сейчас нет.</summary>
+        public float Left { get; private set; } = float.PositiveInfinity;
+        public bool IsShown => Left < float.PositiveInfinity;
+
+        public void Show(float left) => (Left, Visual.IsVisible) = (left, true);
+        public void Hide() => (Left, Visual.IsVisible) = (float.PositiveInfinity, false);
+
+        /// <summary>Курсор на другой части.</summary>
+        public void SetAside(bool isAside)
+        {
+            if (isAside == _isAside) return;
+            _isAside = isAside;
+            painter.Compositor.Fade(Visual, isAside ? Palette.Aside : 1, 120);
+        }
+    }
+
+    /// <summary>Добавляет часть справа от прежних.</summary>
+    protected Part AddPart(CardKind? card)
+    {
+        var part = new Part(Painter, card);
+        _parts.Add(part);
+        Add(part.Visual);
+        return part;
+    }
 
     /// <summary>
-    /// Та ли это часть острова, где лежат файлы. Начинается она посередине просвета перед стопкой и тянется до самого края: под курсором капсула чуть шире содержимого.
-    /// Когда остров задвинут за край экрана, стопки не видно, и метят наугад, поэтому файлам отдана вся правая треть.
+    /// Чья это карточка. Место части начинается посередине просвета перед ней, а у последней тянется до самого края: под курсором капсула чуть шире содержимого.
+    /// Когда остров задвинут за край экрана, частей не видно, и метят наугад, поэтому каждой, кроме первой, отдано не меньше трети острова.
     /// </summary>
-    public bool IsOverFiles(Vector2 point, bool isTucked) => _stackLeft < float.PositiveInfinity && point.X >= (isTucked ? MathF.Min(_stackLeft, Size.X * 2 / 3) : _stackLeft) - StackGap / 2;
+    /// <returns>null — это первая часть: плеер, календарь или таймер, как обычно.</returns>
+    public CardKind? At(Vector2 point, bool isTucked)
+    {
+        for (int i = _parts.Count - 1, fromRight = 1; i > 0; i--)
+        {
+            var part = _parts[i];
+            if (!part.IsShown) continue;
+            float left = isTucked ? MathF.Min(part.Left, Size.X * (MaxParts - fromRight) / MaxParts) : part.Left;
+            if (point.X >= left - PartGap / 2) return part.Card;
+            fromRight++;
+        }
+        return _main.Card;
+    }
 
-    /// <summary>Идёт ли в этой точке отсчёт рядом с чем-то ещё.</summary>
-    public virtual bool IsOverTimer(Vector2 point) => false;
+    /// <summary>Показывает, какая часть сейчас раскроется.</summary>
+    /// <param name="pointer">Где курсор; null, если он не над островом.</param>
+    /// <param name="aimed">Карточка этой части, см. <see cref="At"/>.</param>
+    public void Light(Vector2? pointer, CardKind? aimed)
+    {
+        // Карточку закрыли клавишей, а курсор остался там, где она была: о том, что острова под ним уже нет, Windows скажет чуть позже.
+        const float reach = 6;
+        bool isPointerOver = pointer is { } at && at.X > -reach && at.X < Size.X + reach && at.Y < Size.Y + reach;
+        var lit = _main; // целились в отсчёт, а он кончился: остаётся первая
+        foreach (var part in _parts) if (part.IsShown && part.Card == aimed) lit = part;
+        foreach (var part in _parts) part.SetAside(isPointerOver && part != lit);
+    }
 
-    /// <summary>Подгоняет капсулу под содержимое и ставит за ним стопку.</summary>
+    protected bool HasFiles => _shelf is { Items.Count: > 0 };
+
+    /// <summary>Подгоняет капсулу под содержимое и ставит за ним стопку файлов.</summary>
     /// <param name="right">Где содержимое кончается.</param>
     protected void Fit(float right)
     {
-        var items = shelf?.Items ?? [];
-        if (items.Count == 0)
+        if (!HasFiles)
         {
-            _stackLeft = float.PositiveInfinity;
-            if (_stack is not null) _stack.IsVisible = false;
+            _files?.Hide();
             Resize(new(right + Side, Capsule.CompactHeight));
             return;
         }
-        if (_stack is null)
+        var items = _shelf!.Items;
+        if (_files is null)
         {
-            _stack = Painter.Compositor.CreateContainerVisual();
+            _files = AddPart(CardKind.Files);
             _back = new(Painter, new(6, PictureTop + 2), PictureSize - 4, 6);
             _back.Visual.Opacity = 0.5f;
             _front = new(Painter, new(0, PictureTop), PictureSize, 7);
             _count = new(Painter, s_count, new(PictureSize + 10, 0), new(30, Capsule.CompactHeight));
-            foreach (var visual in (ReadOnlySpan<Visual>)[_back.Visual, _front.Visual, _count.Visual]) _stack.Children.InsertAtTop(visual);
-            Add(_stack);
+            foreach (var visual in (ReadOnlySpan<Visual>)[_back.Visual, _front.Visual, _count.Visual]) _files.Visual.Children.InsertAtTop(visual);
         }
         bool isMany = items.Count > 1;
-        _stack.IsVisible = true;
         // Пока картинки нет, лежит чистый лист. При запуске их и не загружают: полмегабайта памяти за миниатюру в 24 пикселя — слишком дорого.
         _front!.Set(items[^1].Icon, "", Palette.Paper);
         _back!.Visual.IsVisible = isMany;
         if (isMany) _back.Set(items[^2].Icon, "", Palette.Paper);
         string count = isMany ? $"{items.Count}" : "";
         _count!.Set(count, Palette.Quiet);
-        _stackLeft = right + StackGap;
-        _stack.Offset = new(Painter.Align(new(_stackLeft, 0)), 0);
-        Resize(new(_stackLeft + (isMany ? PictureSize + 10 + Painter.MeasureDigits(count, s_count) + 12 : PictureSize + StackSide), Capsule.CompactHeight));
+        float left = right + PartGap;
+        _files.Show(left);
+        _files.Visual.Offset = new(Painter.Align(new(left, 0)), 0);
+        Resize(new(left + (isMany ? PictureSize + 10 + Painter.MeasureDigits(count, s_count) + 12 : PictureSize + StackSide), Capsule.CompactHeight));
     }
 
-    protected TextLabel Label(TextStyle style, float left, float width, TextAlignment alignment = TextAlignment.Left)
+    /// <param name="part">null — первая.</param>
+    protected TextLabel Label(TextStyle style, float left, float width, Part? part = null)
     {
-        var label = new TextLabel(Painter, style, new(left, 0), new(width, Capsule.CompactHeight), alignment);
-        Add(label.Visual);
+        var label = new TextLabel(Painter, style, new(left, 0), new(width, Capsule.CompactHeight));
+        Put(label.Visual, part);
         return label;
     }
+
+    /// <param name="part">null — первая.</param>
+    protected void Put(Visual visual, Part? part = null) => (part ?? _main).Visual.Children.InsertAtTop(visual);
 }
 
 /// <summary>Покой: дата и время, как в настройках Windows.</summary>
@@ -102,12 +177,12 @@ sealed class RestView : QuietView
     }
 }
 
-/// <summary>Обложка и визуализатор. Название видно пару секунд, когда трек сменился; если идёт таймер, между ними стоит остаток.</summary>
+/// <summary>Музыка: обложка и визуализатор. Название видно пару секунд, когда трек сменился. Если идёт таймер, остаток стоит за ними отдельной частью.</summary>
 sealed class MediaView : QuietView
 {
     const float CoverSize = 26, Inset = (Capsule.CompactHeight - CoverSize) / 2, TitleLeft = Inset + CoverSize + 10, MaxTextWidth = 190, BarWidth = 2.5f, BarGap = 2.5f, BarHeight = 15;
-    /// <summary>Просвет между обложкой и полосами, когда надписи нет.</summary>
-    const float Quiet = 34;
+    /// <summary>Просвет между обложкой и полосами, когда надписи нет. Одна на острове, музыка стоит вольно, а рядом с отсчётом или файлами собирается вместе.</summary>
+    const float Loose = 34, Tight = 9;
     const double TitleTime = 4;
     static readonly TextStyle s_time = TextStyle.Counter(15);
 
@@ -116,8 +191,8 @@ sealed class MediaView : QuietView
     readonly PictureView _cover;
     readonly TextLabel _title, _remaining;
     readonly Equalizer _equalizer;
+    readonly Part _countdown;
     string _track = "", _short = "";
-    float _barsLeft;
     double _titleUntil = double.NegativeInfinity;
 
     public MediaView(Painter painter, IShelfService shelf, IMediaService media, Countdown timer) : base(painter, shelf)
@@ -125,32 +200,38 @@ sealed class MediaView : QuietView
         (_media, _timer) = (media, timer);
         _cover = new(painter, new(Inset), CoverSize, 7);
         _title = Label(TextStyle.Strong, TitleLeft, MaxTextWidth);
-        _remaining = Label(s_time, TitleLeft, 100);
         _equalizer = new(painter, default, BarWidth, BarGap, BarHeight);
         _equalizer.SetColor(Palette.Quiet);
-        Add(_cover.Visual);
-        Add(_equalizer.Visual);
+        Put(_cover.Visual);
+        Put(_equalizer.Visual);
+        _countdown = AddPart(CardKind.Timer); // раньше файлов: они всегда последние
+        _remaining = Label(s_time, 0, 100, _countdown);
     }
 
     public override Equalizer Equalizer => _equalizer;
-
-    /// <summary>Между обложкой и полосами. Наводят на них, чтобы увидеть музыку, а на время — чтобы увидеть таймер.</summary>
-    public override bool IsOverTimer(Vector2 point) => _timer.IsActive && point.X >= TitleLeft - 5 && point.X < _barsLeft - 6;
 
     public override double Update(double now)
     {
         if (_media.Current is not { } media) return Never; // плеер закрылся: содержимое просто растворится
         if (media.Title != _track) (_track, _short, _titleUntil) = (media.Title, Painter.Shorten(media.Title, TextStyle.Strong, MaxTextWidth), now + TitleTime);
-        bool hasTimer = _timer.IsActive, hasTitle = !hasTimer && now < _titleUntil;
-        string remaining = hasTimer ? TimeText.Remaining(_timer.Remaining(now)) : "";
+        bool hasTimer = _timer.IsActive, hasTitle = !hasTimer && now < _titleUntil; // с названием отсчёт на четыре секунды уезжал бы в сторону
         _cover.Set(media.Cover, Icons.Music);
         _title.Set(_short, Palette.Ink);
         _title.Visual.IsVisible = hasTitle;
-        _remaining.Set(remaining, Palette.ForTimer(_timer));
-        float text = hasTimer ? Painter.MeasureDigits(remaining, s_time) : hasTitle ? Painter.Measure(_short, TextStyle.Strong) : 0;
-        _barsLeft = text > 0 ? TitleLeft + text + 13 : Inset + CoverSize + Quiet;
-        _equalizer.Visual.Offset = new(Painter.Align(new(_barsLeft, (Capsule.CompactHeight - BarHeight) / 2)), 0);
-        Fit(_barsLeft + Equalizer.TotalWidth(BarWidth, BarGap));
+        float barsLeft = hasTitle ? TitleLeft + Painter.Measure(_short, TextStyle.Strong) + 13 : Inset + CoverSize + (hasTimer || HasFiles ? Tight : Loose);
+        _equalizer.Visual.Offset = new(Painter.Align(new(barsLeft, (Capsule.CompactHeight - BarHeight) / 2)), 0);
+        float right = barsLeft + Equalizer.TotalWidth(BarWidth, BarGap);
+        if (hasTimer)
+        {
+            string remaining = TimeText.Remaining(_timer.Remaining(now));
+            float left = right + PartGap;
+            _remaining.Set(remaining, Palette.ForTimer(_timer));
+            _remaining.Place(new(left, 0));
+            _countdown.Show(left);
+            right = left + Painter.MeasureDigits(remaining, s_time);
+        }
+        else _countdown.Hide();
+        Fit(right);
         return Math.Min(hasTitle ? _titleUntil : Never, _timer.NextTick(now));
     }
 }
@@ -286,7 +367,7 @@ sealed class BatteryView : BarView
     {
         if (_power.Status is not { } status) return Never;
         bool isLow = !status.IsPluggedIn && status.Percent <= BatteryNotice.Low;
-        string label = status.IsPluggedIn ? "Зарядка" : isLow ? "Заряд на исходе" : "От батареи";
+        string label = status.IsPluggedIn ? L("Зарядка", "Charging") : isLow ? L("Заряд на исходе", "Battery low") : L("От батареи", "On battery");
         var color = status.IsPluggedIn ? Palette.Green : isLow ? Palette.Red : Palette.Ink;
         _label.Set(label, Palette.Ink);
         float left = Side + Painter.Measure(label, TextStyle.Strong) + 14;
@@ -319,12 +400,12 @@ abstract class NoteView : View
 }
 
 /// <summary>Над островом держат файлы: отпустишь — и они останутся здесь.</summary>
-sealed class DropView(Painter painter) : NoteView(painter, Icons.Shelf, Palette.Ink, "Оставить на острове", 56);
+sealed class DropView(Painter painter) : NoteView(painter, Icons.Shelf, Palette.Ink, L("Оставить на острове", "Keep on the island"), 56);
 
 /// <summary>Время вышло: колокольчик качается.</summary>
 sealed class TimerDoneView : NoteView
 {
-    public TimerDoneView(Painter painter) : base(painter, Icons.Bell, Palette.Amber, "Время вышло", Capsule.CompactHeight) =>
+    public TimerDoneView(Painter painter) : base(painter, Icons.Bell, Palette.Amber, L("Время вышло", "Time's up"), Capsule.CompactHeight) =>
         Icon.Visual.CenterPoint = new(Icon.Visual.Size.X / 2, Icon.Visual.Size.Y / 2 - 9, 0); // качается вокруг своей макушки
 
     /// <summary>Вызывается один раз при показе.</summary>

@@ -20,8 +20,8 @@ public sealed class XlsxReader : IDisposable
     public XlsxReader(Stream stream)
     {
         try { _zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true); }
-        catch (InvalidDataException e) { throw new WorkException("это не таблица Excel или она защищена паролем", e); } // с паролем внутри не ZIP
-        if (_zip.GetEntry("xl/workbook.xml") is null) throw new WorkException("это не таблица Excel");
+        catch (InvalidDataException e) { throw new WorkException(L("это не таблица Excel или она защищена паролем", "this is not an Excel table or it has a password"), e); } // с паролем внутри не ZIP
+        if (_zip.GetEntry("xl/workbook.xml") is null) throw new WorkException(L("это не таблица Excel", "this is not an Excel table"));
         ReadStyles();
         ReadStrings();
         ReadBook();
@@ -170,7 +170,7 @@ public sealed class XlsxReader : IDisposable
         {
             case "s": return int.TryParse(value, out int index) && index < _strings.Count ? Cell.Of(_strings[index]) : default;
             case "str" or "inlineStr" or "e": return Cell.Of(value);
-            case "b": return Cell.Of(value == "1" ? "ИСТИНА" : "ЛОЖЬ");
+            case "b": return Cell.Of(value == "1" ? L("ИСТИНА", "TRUE") : L("ЛОЖЬ", "FALSE"));
             case "d" when DateTime.TryParse(value, CultureInfo.InvariantCulture, DateTimeStyles.None, out var date): return new(date.TimeOfDay == default ? CellKind.Date : CellKind.DateTime, "", CsvWriter.ToSerial(date));
         }
         if (!double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)) return Cell.Of(value);

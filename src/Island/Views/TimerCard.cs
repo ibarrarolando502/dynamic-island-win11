@@ -129,7 +129,7 @@ sealed class TimerCard : Card
     public static string FinishOf(TimeSpan left)
     {
         var (time, end) = (WindowsLook.Now, WindowsLook.Now + left);
-        return $"{(end.Date > time.Date ? "завтра" : "до")} {WindowsLook.Time(end)}";
+        return $"{(end.Date > time.Date ? L("завтра", "tomorrow") : L("до", "until"))} {WindowsLook.Time(end)}";
     }
 }
 
@@ -265,7 +265,7 @@ sealed class TimerRunning : Section
 
         _digits.Set(time, color);
         // Подпись кончается внизу вровень с цифрами. Пока время меняют, вместо неё стоит, когда отсчёт кончится.
-        string word = _isOpen ? "" : _timer.IsPaused ? "Пауза" : "Таймер", about = !_isOpen ? "" : _timer.IsPaused ? "пауза" : TimerCard.FinishOf(time);
+        string word = _isOpen ? "" : _timer.IsPaused ? L("Пауза", "Paused") : L("Таймер", "Timer"), about = !_isOpen ? "" : _timer.IsPaused ? L("пауза", "paused") : TimerCard.FinishOf(time);
         float edge = Right - _digits.Width, bottom = QuietHeight / 2 + NumberSize * TextStyle.DigitHeight / 2;
         float left = edge - WordGap - (_isOpen ? Painter.Measure(about, TextStyle.Body) : Painter.Measure(word, s_word));
         bool fits = left > RoomLeft + 8;

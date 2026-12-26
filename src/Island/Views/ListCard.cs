@@ -134,7 +134,7 @@ abstract class ListCard<T> : Card where T : class
         _offer?.Place(new(Side, footer));
         _word.Show(hasFooter);
         _word.Place(new(Width - Side - _word.Width, footer));
-        _more.Set(items.Count > Rows && !hasOffer ? $"и ещё {items.Count - Rows}" : "", Palette.Quiet);
+        _more.Set(items.Count > Rows && !hasOffer ? L($"и ещё {items.Count - Rows}", $"{items.Count - Rows} more") : "", Palette.Quiet);
         _more.Place(new(Side, footer));
         Height = items.Count > 0 ? Top + shown * RowHeight + (hasFooter ? FooterHeight : 0) + BottomRoom : BlankHeight + (hasButton ? 20 : 0);
         return TimeText.NextMinute(now, WindowsLook.Now); // «вчера» наступает в полночь
@@ -186,7 +186,7 @@ abstract class ListCard<T> : Card where T : class
             bool isAside = _card._hasFocus && !isHovered && !(_card.Items.ElementAtOrDefault(_card._chosen) is { } chosen && _card.IsSame(chosen, item));
             if (isAside == _isAside) return;
             _isAside = isAside;
-            _painter.Compositor.Fade(Visual, isAside ? 0.45f : 1, 160);
+            _painter.Compositor.Fade(Visual, isAside ? Palette.Aside : 1, 160);
         }
 
         int Count(string text)
@@ -200,7 +200,7 @@ abstract class ListCard<T> : Card where T : class
 /// <summary>История уведомлений, новые сверху: и те, что лежат в центре уведомлений Windows, и уже прочитанные. Убранное здесь исчезает и там.</summary>
 /// <param name="enable">Согласиться, чтобы остров читал уведомления.</param>
 /// <param name="close">Уведомление открыли, и карточка больше не нужна.</param>
-sealed class NotificationsCard(Painter painter, INotificationService notifications, Action enable, Action close) : ListCard<AppNotification>(painter, "Убрать все")
+sealed class NotificationsCard(Painter painter, INotificationService notifications, Action enable, Action close) : ListCard<AppNotification>(painter, L("Убрать все", "Clear all"))
 {
     protected override IReadOnlyList<AppNotification> Items => notifications.Access == NotificationAccess.Granted ? notifications.History : [];
 
@@ -214,7 +214,7 @@ sealed class NotificationsCard(Painter painter, INotificationService notificatio
     protected override Look Describe(AppNotification item)
     {
         var (time, today) = (WindowsLook.ToLocal(item.Time), WindowsLook.Now.Date);
-        string when = time.Date == today ? WindowsLook.Time(time) : time.Date == today.AddDays(-1) ? "вчера" : WindowsLook.Day(time).ToLowerInvariant();
+        string when = time.Date == today ? WindowsLook.Time(time) : time.Date == today.AddDays(-1) ? L("вчера", "yesterday") : WindowsLook.Day(time) is var day && IsEnglish ? day : day.ToLowerInvariant();
         var (main, badge) = item.Pictures;
         return new(item.Title.Length > 0 ? item.Title : item.App, item.Text, when, main, Icons.Bell, badge);
     }
@@ -223,10 +223,10 @@ sealed class NotificationsCard(Painter painter, INotificationService notificatio
 
     protected override Blank WhenBlank => notifications.Access switch
     {
-        NotificationAccess.Granted => new("Уведомлений пока нет", "Мессенджер молчит? Включите в нём уведомления Windows"),
-        NotificationAccess.NeedsSetup => new("Уведомления может показывать остров", "Никуда не отправляет, историю хранит зашифрованной", "Включить"),
-        NotificationAccess.NeedsPermission => new("Нужно разрешение Windows", "Она спросит, можно ли острову читать уведомления", "Разрешить"),
-        _ => new("Windows закрыла острову доступ", "Открыть его можно в параметрах", "Открыть параметры"),
+        NotificationAccess.Granted => new(L("Уведомлений пока нет", "No notifications yet"), L("Мессенджер молчит? Включите в нём уведомления Windows", "Messenger silent? Turn on Windows notifications in it")),
+        NotificationAccess.NeedsSetup => new(L("Уведомления может показывать остров", "The island can show notifications"), L("Никуда не отправляет, историю хранит зашифрованной", "Sends nothing anywhere, keeps the history encrypted"), L("Включить", "Turn on")),
+        NotificationAccess.NeedsPermission => new(L("Нужно разрешение Windows", "Windows permission needed"), L("Она спросит, можно ли острову читать уведомления", "It will ask if the island may read notifications"), L("Разрешить", "Allow")),
+        _ => new(L("Windows закрыла острову доступ", "Windows has closed access"), L("Открыть его можно в параметрах", "You can open it in Windows Settings"), L("Открыть параметры", "Open Settings")),
     };
 
     protected override void Choose(AppNotification item, bool isByKey)
@@ -242,7 +242,7 @@ sealed class NotificationsCard(Painter painter, INotificationService notificatio
 
 /// <summary>Сохранённые треки, новые сверху. То, что играет сейчас, сохраняют здесь же. Щелчок ищет трек на YouTube: включить его в самом плеере Windows не даёт.</summary>
 /// <param name="find">Открыть поиск трека.</param>
-sealed class FavoritesCard(Painter painter, IFavorites favorites, IMediaService media, Action<Favorite> find) : ListCard<Favorite>(painter, "Открыть файлом", offer: "Сохранить этот трек")
+sealed class FavoritesCard(Painter painter, IFavorites favorites, IMediaService media, Action<Favorite> find) : ListCard<Favorite>(painter, L("Открыть файлом", "Open as a file"), offer: L("Сохранить этот трек", "Save this track"))
 {
     protected override IReadOnlyList<Favorite> Items => favorites.Items;
 
@@ -254,7 +254,7 @@ sealed class FavoritesCard(Painter painter, IFavorites favorites, IMediaService 
 
     protected override Look Describe(Favorite item) => new(item.Title, item.Artist, "", null, Icons.Music);
     protected override bool IsSame(Favorite a, Favorite b) => a == b;
-    protected override Blank WhenBlank => HasOffer ? new("Любимых треков пока нет", $"Сейчас играет «{Painter.Shorten(media.Current!.Title, TextStyle.Caption, 230)}»", "Сохранить") : new("Любимых треков пока нет", "Включите музыку, и трек можно будет сохранить");
+    protected override Blank WhenBlank => HasOffer ? new(L("Любимых треков пока нет", "No favorite tracks yet"), L("Сейчас играет «", "Now playing “") + Painter.Shorten(media.Current!.Title, TextStyle.Caption, 230) + L("»", "”"), L("Сохранить", "Save")) : new(L("Любимых треков пока нет", "No favorite tracks yet"), L("Включите музыку, и трек можно будет сохранить", "Play some music and you can save the track"));
 
     protected override bool HasOffer => media.Current is { } current && !favorites.Items.Contains(Favorite.Of(current));
 
@@ -263,7 +263,7 @@ sealed class FavoritesCard(Painter painter, IFavorites favorites, IMediaService 
 
     protected override void Fix()
     {
-        if (HasOffer && favorites.Toggle(Favorite.Of(media.Current!)) is null) Say(Icons.Music, "Не сохранено: список открыт в другой программе");
+        if (HasOffer && favorites.Toggle(Favorite.Of(media.Current!)) is null) Say(Icons.Music, L("Не сохранено: список открыт в другой программе", "Not saved: the list is open in another app"));
     }
 
     protected override void Choose(Favorite item, bool isByKey) => find(item);

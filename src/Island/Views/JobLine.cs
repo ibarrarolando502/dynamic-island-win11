@@ -23,7 +23,7 @@ sealed class JobLine : Section
         Add(_title.Visual);
         Add(_text.Visual);
         _bar = Add(new Bar(painter));
-        const string word = "Остановить";
+        string word = L("Остановить", "Stop");
         float length = painter.Measure(word, TextStyle.Strong);
         _stop = Add(new WordButton(painter, new(right - length, middle - LineHeight / 2), new(length, LineHeight), new(9, 7), TextStyle.Strong, word, stop));
     }

@@ -2,6 +2,7 @@ using System.Numerics;
 using Island.Core;
 using Island.Core.Calendars;
 using Island.Core.Phrases;
+using Island.Interop;
 using Island.Rendering;
 using Island.Services;
 using Island.Shell;
@@ -11,12 +12,14 @@ using Windows.Win32.UI.Input.KeyboardAndMouse;
 namespace Island.Views;
 
 /// <summary>
-/// Календарь, как на образце concept/calendar.png: слева день и его события, справа месяц. Кнопок и полей на нём нет: дни листают стрелками и колесом,
+/// Календарь, как на образцах concept/calendar.png и time.png: слева день и его события, справа вверху время, под ним месяц. Кнопок и полей на нём нет: дни листают стрелками и колесом,
 /// месяц и год выбирают, щёлкнув по названию месяца, а чтобы записать событие, просто начинают печатать. Понятое сразу видно в самой карточке: на своём дне, рядом с остальными событиями.
 /// </summary>
 sealed class CalendarCard : Card
 {
-    const float Side = 26, HeadTop = 22, HeadHeight = 20, NumberTop = 40, NumberHeight = 42, ChipsTop = 89, ChipStep = EventChip.Height + 5, ChipWidth = 179, MonthTop = 46, BottomRoom = 20;
+    const float Side = 26, HeadTop = 22, HeadHeight = 20, NumberTop = 40, NumberHeight = 42, ChipsTop = 89, ChipStep = EventChip.Height + 5, ChipWidth = 184, BottomRoom = 20;
+    /// <summary>Название месяца, дни под ним и время над ними.</summary>
+    const float TitleTop = 46, MonthTop = 66, MonthRight = 33, ClockRight = 28, ClockMiddle = 30, ClockHeight = 34, ClockWidth = 170;
     /// <summary>Событий дня видно не больше четырёх, а ближайшими место добирается только до трёх: так левая половина не длиннее месяца.</summary>
     const int MaxChips = 4, MaxComing = 3;
     const float LineHeight = 26, NoteHeight = 20;
@@ -26,7 +29,7 @@ sealed class CalendarCard : Card
     const double TurnDelay = 0.25;
     /// <summary>Столько секунд закрытая карточка помнит день: курсор мог соскользнуть случайно.</summary>
     const double Memory = 10;
-    static readonly float s_monthLeft = Width - Side - 1 - MonthView.Dimensions.X;
+    static readonly float s_monthLeft = Width - MonthRight - MonthView.Dimensions.X;
 
     readonly ICalendarService _calendar;
     readonly IHolidayService _holidays;
@@ -34,7 +37,7 @@ sealed class CalendarCard : Card
     readonly PhraseReader _reader;
     readonly Func<bool, bool, bool> _keyboard;
     readonly DayEvents _monthEvents, _dayEvents;
-    readonly TextLabel _weekday, _number, _monthName, _empty, _note, _more;
+    readonly TextLabel _weekday, _number, _clock, _monthName, _empty, _note, _more;
     readonly MonthView _month;
     readonly MonthPicker _picker;
     readonly EventChip[] _chips = new EventChip[MaxChips];
@@ -66,7 +69,7 @@ sealed class CalendarCard : Card
     {
         (_calendar, _holidays, _phrase, _keyboard, _reader) = (calendar, holidays, phrase, keyboard, new(calendar, phrase));
         (_monthEvents, _dayEvents) = (new(calendar, refresh), new(calendar, refresh));
-        _back = Word("Сегодня", Side + ChipWidth, NumberTop + (NumberHeight - NoteHeight) / 2, () => // раньше области, в которой стоит: щелчок достаётся слову
+        _back = Word(L("Сегодня", "Today"), Side + ChipWidth, NumberTop + (NumberHeight - NoteHeight) / 2, () => // раньше области, в которой стоит: щелчок достаётся слову
         {
             Reset(isAnimated: true);
             _head!.Renew(); // слово тут же исчезнет, и второй щелчок двойного начал бы новое событие
@@ -74,15 +77,16 @@ sealed class CalendarCard : Card
         Visual.Children.Remove(_back.Visual);
         _head = Add(new ClickArea(painter, new(Side - 10, HeadTop - 5), new(ChipWidth + 12, NumberTop + NumberHeight - HeadTop + 6), BeginEvent));
         Visual.Children.InsertAtTop(_back.Visual);
-        _picker = Register(new MonthPicker(painter, new(s_monthLeft, HeadTop), month => TurnTo(month, isAnimated: false), () => Pick(false)));
-        _title = Add(new ClickArea(painter, new(s_monthLeft - 8, HeadTop - 4), new(MonthView.Dimensions.X + 10, HeadHeight + 6), () =>
+        _picker = Register(new MonthPicker(painter, new(s_monthLeft, TitleTop), month => TurnTo(month, isAnimated: false), () => Pick(false)));
+        _title = Add(new ClickArea(painter, new(s_monthLeft - 8, TitleTop - 4), new(MonthView.Dimensions.X + 10, HeadHeight + 6), () =>
         {
             Pick(!_picker.IsOpen);
             keyboard(true, false); // месяцы и годы выбирают и стрелками
         }));
-        _weekday = Label(TextStyle.Small, Side, HeadTop, ChipWidth, HeadHeight);
+        _weekday = Label(TextStyle.Small, Side, HeadTop, Width - Side - ClockRight - ClockWidth, HeadHeight);
+        _clock = Label(TextStyle.Figures(30, weight: 400), Width - ClockRight - ClockWidth, ClockMiddle - ClockHeight / 2, ClockWidth, ClockHeight, TextAlignment.Right);
         _number = Label(TextStyle.Figures(42, weight: 400), Side - 1, NumberTop, 120, NumberHeight);
-        _monthName = Label(TextStyle.Small, s_monthLeft + 3, HeadTop, MonthView.Dimensions.X, HeadHeight);
+        _monthName = Label(TextStyle.Small, s_monthLeft + 3, TitleTop, MonthView.Dimensions.X, HeadHeight);
         _month = Add(new MonthView(painter, new(s_monthLeft, MonthTop), day =>
         {
             if (day == _day && _shown is null) Reset(isAnimated: true);
@@ -104,7 +108,7 @@ sealed class CalendarCard : Card
         _line.Show(false);
         _note = Label(TextStyle.Caption, Side, 0, Width - 2 * Side, NoteHeight);
         _more = Label(TextStyle.Caption, Side, 0, Width - 2 * Side, NoteHeight);
-        _restore = Word("Вернуть", Width - Side, 0, Restore);
+        _restore = Word(L("Вернуть", "Undo"), Width - Side, 0, Restore);
 
         WordButton Word(string text, float right, float top, Action click)
         {
@@ -289,7 +293,7 @@ sealed class CalendarCard : Card
         if (option.Plan is { } plan)
         {
             _calendar.Add(plan);
-            Finish("Записано", plan);
+            Finish(L("Записано", "Saved"), plan);
             _keyboard(false, true);
         }
         else
@@ -297,7 +301,7 @@ sealed class CalendarCard : Card
             // Клавиатура остаётся у острова: правку или удаление отменяет Ctrl+Z, а Esc отпускает сразу.
             _calendar.Apply(option.Edit!);
             (_changedAt, _dayBefore) = (Clock.Now, _day);
-            Finish(option.Edit!.Kind == EditKind.Delete ? "Удалено" : "Изменено", option.Edit.After);
+            Finish(option.Edit!.Kind == EditKind.Delete ? L("Удалено", "Deleted") : L("Изменено", "Changed"), option.Edit.After);
         }
     }
 
@@ -314,7 +318,7 @@ sealed class CalendarCard : Card
     {
         bool isPart = item.Own?.Rule is not null && !isSeries;
         _calendar.Remove(item, isSeries);
-        (_shown, _changedAt, _dayBefore, _notice, _doneAt) = (null, Clock.Now, _day, isPart ? "Удалено только это повторение" : "Удалено", Clock.Now);
+        (_shown, _changedAt, _dayBefore, _notice, _doneAt) = (null, Clock.Now, _day, isPart ? L("Удалено только это повторение", "Only this occurrence deleted") : L("Удалено", "Deleted"), Clock.Now);
         _keyboard(true, false); // чтобы Ctrl+Z достался острову
     }
 
@@ -326,7 +330,7 @@ sealed class CalendarCard : Card
         _calendar.Restore();
         if (_dayBefore is { } day) Choose(day, isAnimated: true);
         else Reset(isAnimated: true);
-        (_notice, _doneAt, _changedAt) = ("Возвращено", Clock.Now, double.NegativeInfinity);
+        (_notice, _doneAt, _changedAt) = (L("Возвращено", "Restored"), Clock.Now, double.NegativeInfinity);
     }
 
     static int Place(int index, int count) => (index % count + count) % count;
@@ -360,6 +364,7 @@ sealed class CalendarCard : Card
         // Месяц справа могли перелистнуть, и тогда число слева осталось бы без своего.
         _weekday.Set((grid.IsOwn(day) ? WindowsLook.Weekday(day) : $"{WindowsLook.Weekday(day)}, {WindowsLook.Month(day)}").ToUpperInvariant(), _head.IsOver ? Palette.Red.Lit() : Palette.Red);
         _number.Set($"{day.Day}", Palette.Ink);
+        _clock.Set(WindowsLook.Time(time), Palette.Ink);
         _monthName.Set(WindowsLook.Month(_month.Month).ToUpperInvariant(), _title.IsOver ? Palette.Red.Lit() : Palette.Red);
         _back.Show(!HasLine && (day != _today || !grid.IsOwn(_today)));
 
@@ -376,27 +381,27 @@ sealed class CalendarCard : Card
             _chips[i].Set(entry?.Event, entry?.Detail ?? "", entry?.Look ?? default, !HasLine && (Hovered == _chips[i] || Hovered == _chips[i].Remove)); // пока на виду строка, крестика нет: вернуть удалённое было бы нечем
         }
         int hidden = Math.Max(0, entries.Count - MaxChips), count = Math.Min(entries.Count, MaxChips);
-        _empty.Set(hidden > 0 ? $"и ещё {hidden}" : count == 0 ? DescribeEmpty(day) : "", Palette.Quiet);
+        _empty.Set(hidden > 0 ? L($"и ещё {hidden}", $"{hidden} more") : count == 0 ? DescribeEmpty(day) : "", Palette.Quiet);
         _empty.Place(new(Side, ChipsTop - 3 + count * ChipStep));
 
         // Под днём и месяцем — строка, в которой печатают, и слова о том, что выйдет.
-        float bottom = MathF.Max(_picker.IsOpen ? HeadTop + MonthPicker.Height : MonthTop + _month.Bottom, ChipsTop + count * ChipStep - 5 + (hidden > 0 ? 18 : 0));
+        float bottom = MathF.Max(_picker.IsOpen ? TitleTop + MonthPicker.Height : MonthTop + _month.Bottom, ChipsTop + count * ChipStep - 5 + (hidden > 0 ? 18 : 0));
         double next = Math.Min(turnAt, TimeText.NextMinute(now, time));
         bool hasLine = HasLine;
         _line.Show(hasLine);
         if (hasLine)
         {
             _line.Place(new(Side, bottom + 10));
-            next = Math.Min(next, _line.Update(now, _day is { } on ? $"Событие на {WindowsLook.LongDay(on)}" : "Например, завтра в 10 к врачу", _reader.Current?.Marks ?? []));
+            next = Math.Min(next, _line.Update(now, _day is { } on ? L($"Событие на {WindowsLook.LongDay(on)}", $"Event on {WindowsLook.LongDay(on)}") : L("Например, завтра в 10 к врачу", "For example, doctor tomorrow at 10"), _reader.Current?.Marks ?? []));
             bottom += 10 + LineHeight;
         }
         bool canRestore = !hasLine && CanRestore(now);
         string note = hasLine ? DescribeEnter(time)
-            : !_calendar.IsSaved ? "Записать на диск не получилось"
-            : canRestore ? $"{_notice}. Ctrl+Z вернёт как было"
+            : !_calendar.IsSaved ? L("Записать на диск не получилось", "Couldn't save to disk")
+            : canRestore ? L($"{_notice}. Ctrl+Z вернёт как было", $"{_notice}. Ctrl+Z undoes it")
             : now < _doneAt + NoticeTime ? _notice
             : _shown is { } item ? Describe(item, time)
-            : _calendar.Problem is { } problem ? $"Календарь по ссылке: {char.ToLower(problem[0])}{problem[1..]}" : "";
+            : _calendar.Problem is { } problem ? L($"Календарь по ссылке: {char.ToLower(problem[0])}{problem[1..]}", $"Calendar by link: {char.ToLower(problem[0])}{problem[1..]}") : "";
         // Подробности стоят в той же строке, а если не помещаются, переходят на следующую: обрезанное «Каждый понедел…» хуже, чем лишняя строка.
         string more = hasLine ? _details : "";
         if (more.Length > 0 && Painter.Measure($"{note}. {more}", TextStyle.Caption) <= Width - 2 * Side) (note, more) = ($"{note}. {more}", "");
@@ -448,7 +453,7 @@ sealed class CalendarCard : Card
 
         _made = null;
         var entries = new List<Entry>();
-        foreach (var holiday in _holidays.On(day)) entries.Add(new(new(holiday.Name, holiday.Note, holiday.Day, holiday.Day.AddDays(1), IsAllDay: true), holiday.IsDayOff ? "Выходной" : "Праздник", ChipLook.Usual));
+        foreach (var holiday in _holidays.On(day)) entries.Add(new(new(holiday.Name, holiday.Note, holiday.Day, holiday.Day.AddDays(1), IsAllDay: true), holiday.IsDayOff ? L("Выходной", "Day off") : L("Праздник", "Holiday"), ChipLook.Usual));
         bool isToday = day == _today;
         foreach (var item in _monthEvents.On(day) ?? _dayEvents.On(day) ?? [])
         {
@@ -461,15 +466,15 @@ sealed class CalendarCard : Card
             if (option.Edit is { } edit)
             {
                 entries.RemoveAll(entry => edit.Targets.Contains(entry.Event));
-                if (edit.Kind == EditKind.Delete) entries.InsertRange(0, edit.Targets.Select(item => new Entry(item, edit.Targets.Count > 1 ? Coming(item, time) : "Будет удалено", ChipLook.Doomed)));
+                if (edit.Kind == EditKind.Delete) entries.InsertRange(0, edit.Targets.Select(item => new Entry(item, edit.Targets.Count > 1 ? Coming(item, time) : L("Будет удалено", "Will be deleted"), ChipLook.Doomed)));
             }
             if ((option.Plan ?? option.Edit?.After) is { } plan)
             {
                 var made = _made = new CalendarEvent(plan.Title, "", plan.Start, plan.End, plan.IsAllDay);
                 string detail = OnDay(made, day);
                 // О переносе сказано и то, откуда: старое время видно рядом с новым.
-                if (option.Edit?.Targets is [var old] && old.Start != plan.Start) detail += $", было {(old.Start.Date != plan.Start.Date || old.IsAllDay ? WindowsLook.Day(old.Start).ToLowerInvariant() : WindowsLook.Time(old.Start))}";
-                else if (option.Edit?.Targets is [var same] && same.End != plan.End && !plan.IsAllDay) detail += $", было до {WindowsLook.Time(same.End)}";
+                if (option.Edit?.Targets is [var old] && old.Start != plan.Start) detail += L(", было ", ", was ") + $"{(old.Start.Date != plan.Start.Date || old.IsAllDay ? WindowsLook.Day(old.Start) is var was && IsEnglish ? was : was.ToLowerInvariant() : WindowsLook.Time(old.Start))}";
+                else if (option.Edit?.Targets is [var same] && same.End != plan.End && !plan.IsAllDay) detail += L(", было до ", ", was until ") + WindowsLook.Time(same.End);
                 entries.Insert(0, new(made, detail, ChipLook.Marked));
             }
         }
@@ -482,7 +487,7 @@ sealed class CalendarCard : Card
     static string OnDay(CalendarEvent item, DateTime day) => EventTimes.Sentence(EventTimes.OnDay(item, day), hasDay: false);
     static string Coming(CalendarEvent item, DateTime now) => EventTimes.Sentence(EventTimes.Coming(item, isRunning: item.Start <= now && item.End > now && !item.IsAllDay, now), hasDay: true);
 
-    string DescribeEmpty(DateTime day) => _calendar.Knows(day) || !_calendar.IsConnected ? "Событий нет" : _calendar.IsLoaded ? "Так далеко календарь не загружен" : "Загружаю события";
+    string DescribeEmpty(DateTime day) => _calendar.Knows(day) || !_calendar.IsConnected ? L("Событий нет", "No events") : _calendar.IsLoaded ? L("Так далеко календарь не загружен", "The calendar isn't loaded that far") : L("Загружаю события", "Loading events");
 
     string _details = ""; // что ещё стоит знать о том, что случится по Enter: повторение, напоминание
 
@@ -490,26 +495,26 @@ sealed class CalendarCard : Card
     string DescribeEnter(DateTime time)
     {
         _details = "";
-        if (_reader.IsEmpty) return "Печатайте обычными словами";
+        if (_reader.IsEmpty) return L("Печатайте обычными словами", "Just type in plain words");
         string tab = _reader.Alternative is { } other ? $", Tab — {other.Other}" : "";
         if (_reader.Question is { } question && _reader.Current is null) return question.Question switch
         {
-            EditQuestion.What => question.Targets.Count > 0 ? "Какое событие? Выберите стрелками и нажмите Enter" : "Записанных событий пока нет",
-            EditQuestion.Which => "Какое из них? Выберите стрелками и нажмите Enter",
-            EditQuestion.OtherDay => question.Targets.Count > 0 ? "В этот день такого нет. Может быть, это?" : $"В этот день такого нет{tab}",
-            EditQuestion.Foreign => "Событие чужого календаря: остров его только читает",
-            EditQuestion.How => "Что изменить? Например: на завтра в 15, на час позже",
-            _ => question.Targets.Count > 0 ? "Такого нет. Может быть, одно из этих?" : $"Такого события нет{tab}",
+            EditQuestion.What => question.Targets.Count > 0 ? L("Какое событие? Выберите стрелками и нажмите Enter", "Which event? Choose with the arrows and press Enter") : L("Записанных событий пока нет", "No events saved yet"),
+            EditQuestion.Which => L("Какое из них? Выберите стрелками и нажмите Enter", "Which of them? Choose with the arrows and press Enter"),
+            EditQuestion.OtherDay => question.Targets.Count > 0 ? L("В этот день такого нет. Может быть, это?", "Nothing like that on this day. Maybe this one?") : L($"В этот день такого нет{tab}", $"Nothing like that on this day{tab}"),
+            EditQuestion.Foreign => L("Событие чужого календаря: остров его только читает", "This event is from another calendar: the island only reads it"),
+            EditQuestion.How => L("Что изменить? Например: на завтра в 15, на час позже", "What should change? For example: to tomorrow at 3pm, an hour later"),
+            _ => question.Targets.Count > 0 ? L("Такого нет. Может быть, одно из этих?", "No such event. Maybe one of these?") : L($"Такого события нет{tab}", $"No such event{tab}"),
         };
         if (_reader.Current is not { } option)
-            return _phrase.Text.Contains("://") ? "Календарь по ссылке подключают в настройках острова" : "Допишите день или время: «завтра в 10»";
-        string text = option.Edit is { Kind: EditKind.Delete, Targets.Count: > 1 and var many } ? $"Enter — удалить {DayText.Count(many, "событие", "события", "событий")}" : $"Enter — {option.Verb}{tab}";
+            return _phrase.Text.Contains("://") ? L("Календарь по ссылке подключают в настройках острова", "Calendars by link are added in the island settings") : L("Допишите день или время: «завтра в 10»", "Add a day or a time: “tomorrow at 10”");
+        string text = option.Edit is { Kind: EditKind.Delete, Targets.Count: > 1 and var many } ? L("Enter — удалить ", "Enter — delete ") + DayText.Count(many, "событие", "события", "событий", "event", "events") : $"Enter — {option.Verb}{tab}";
         if (option.Plan is { } plan) _details = plan.Rule is { } rule ? EventText.Repeat(rule, isShort: true) : Reminder(plan.Leads, plan.Start, plan.End, plan.IsAllDay, null, time);
         else if (option.Edit is { After: { } after, Targets: [var before] })
         {
             // Время и день видны в самом событии, а остальное — только из слов.
-            if (after.Title != before.Title) _details = $"Было «{before.Title}»";
-            else if (after.Rule != before.Own?.Rule) _details = after.Rule is { } its ? EventText.Repeat(its, isShort: true) : "Больше не повторяется";
+            if (after.Title != before.Title) _details = L($"Было «{before.Title}»", $"Was “{before.Title}”");
+            else if (after.Rule != before.Own?.Rule) _details = after.Rule is { } its ? EventText.Repeat(its, isShort: true) : L("Больше не повторяется", "No longer repeats");
             else if (!after.Leads.SequenceEqual(before.Leads)) _details = Reminder(after.Leads, after.Start, after.End, after.IsAllDay, after.Rule, time);
         }
         return text;
@@ -531,6 +536,6 @@ sealed class CalendarCard : Card
     static string Reminder(IReadOnlyList<int> leads, DateTime start, DateTime end, bool isAllDay, string? rule, DateTime now)
     {
         int[] ahead = rule is not null ? [.. leads] : [.. leads.Where(lead => start.AddMinutes(-lead) > now)];
-        return leads.Count > 0 && ahead.Length == 0 ? "Напомнить уже не получится" : EventText.Reminder(ahead, isAllDay, end > start, WindowsLook.Time(now.Date.AddHours(9)));
+        return leads.Count > 0 && ahead.Length == 0 ? L("Напомнить уже не получится", "Too late for a reminder") : EventText.Reminder(ahead, isAllDay, end > start, WindowsLook.Time(now.Date.AddHours(9)));
     }
 }

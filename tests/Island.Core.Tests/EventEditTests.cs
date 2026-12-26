@@ -115,6 +115,19 @@ public class EventEditTests
         Assert.Empty(wrong);
     }
 
+    /// <summary>Названо несколько дней: раньше отменялось ближайшее повторение, хотя о нём никто не говорил.</summary>
+    [Theory]
+    [InlineData("отмени тренировку во вторник и в четверг", "Delete 11.03, 16.03")]
+    [InlineData("отмени таблетки в пятницу и субботу", "Delete 12.03, 13.03")]
+    [InlineData("отмени тренировку во вторник и четверг на следующей неделе", "Delete 16.03, 18.03")]
+    [InlineData("отмени тренировку в пятницу и субботу", "Ask 11.03")] // в эти дни её нет
+    [InlineData("перенеси тренировку во вторник и в четверг на 20:00", "Ask 11.03")] // разом меняется или одно повторение, или все
+    public void Several_days_are_not_the_nearest_one(string text, string expected)
+    {
+        var edit = Parse(text)!;
+        Assert.Equal(expected, $"{edit.Kind} {string.Join(", ", edit.Targets.Select(item => item.Start.ToString("dd.MM", CultureInfo.InvariantCulture)))}");
+    }
+
     // ---- Ничего не ломается ----
 
     static void Check(string text, DateTime now, DateTime? day, CalendarEvent? shown, OwnCalendar own, IReadOnlyList<CalendarEvent> known)

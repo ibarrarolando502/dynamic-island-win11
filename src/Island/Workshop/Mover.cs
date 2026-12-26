@@ -26,14 +26,14 @@ static unsafe class Mover
             Job.IsAsking = false;
             Job.Say("folder", folder);
         }
-        else if (!Directory.Exists(folder)) throw new WorkException("этой папки больше нет");
+        else if (!Directory.Exists(folder)) throw new WorkException(L("этой папки больше нет", "this folder is gone"));
 
         var moving = new List<string>();
         foreach (string path in paths)
         {
             string its = Path.TrimEndingDirectorySeparator(path);
-            if (!Path.Exists(its)) Job.Say("failed", FileNames.NameOf(path), "файла больше нет на прежнем месте");
-            else if (string.Equals(Path.GetDirectoryName(its), Path.TrimEndingDirectorySeparator(folder), StringComparison.OrdinalIgnoreCase)) Job.Say("failed", FileNames.NameOf(path), "уже лежит в этой папке");
+            if (!Path.Exists(its)) Job.Say("failed", FileNames.NameOf(path), L("файла больше нет на прежнем месте", "the file is no longer there"));
+            else if (string.Equals(Path.GetDirectoryName(its), Path.TrimEndingDirectorySeparator(folder), StringComparison.OrdinalIgnoreCase)) Job.Say("failed", FileNames.NameOf(path), L("уже лежит в этой папке", "it is already in this folder"));
             else moving.Add(its);
         }
         if (moving.Count == 0) return;
@@ -80,7 +80,7 @@ static unsafe class Mover
         var id = new Guid("5B1E0E0C-6C0F-4B58-9C0B-8B6C6B0A7D11"); // у окна острова своя память о последней папке
         dialog->SetClientGuid(&id);
         dialog->SetOptions(FILEOPENDIALOGOPTIONS.FOS_PICKFOLDERS | FILEOPENDIALOGOPTIONS.FOS_FORCEFILESYSTEM | FILEOPENDIALOGOPTIONS.FOS_NOCHANGEDIR);
-        fixed (char* title = "Куда переместить", button = "Переместить")
+        fixed (char* title = L("Куда переместить", "Move to"), button = L("Переместить", "Move"))
         {
             dialog->SetTitle(title);
             dialog->SetOkButtonLabel(button);

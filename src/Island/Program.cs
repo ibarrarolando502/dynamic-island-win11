@@ -10,7 +10,9 @@ static class Program
     /// <summary>Имя для реестра, автозапуска и папок. Просто «Island» занято: так называется браузер, и его раздел в реестре встречается даже без него самого.</summary>
     public const string Name = "DynamicIsland";
     /// <summary>Как программа названа для человека: в «Пуске», в «Параметрах» и на ярлыке.</summary>
-    public const string Title = "Остров";
+    public static string Title => L(Titles[0], Titles[1]);
+    /// <summary>Все её названия: язык могли сменить и после установки.</summary>
+    public static readonly string[] Titles = ["Остров", "Island"];
 
     static bool s_isIsland; // а не помощник, не настройки и не показ
 
@@ -18,6 +20,7 @@ static class Program
     static void Main(string[] args)
     {
         AppDomain.CurrentDomain.UnhandledException += (_, e) => OnCrash(e.ExceptionObject);
+        IsEnglish = new Settings.AppSettings().IsEnglish; // помощникам язык тоже нужен: о неудачах говорят они
 
         // Это не остров, а его короткоживущий помощник, см. ShellPicture.
         if (args is [ShellPicture.Argument, var size, .. var names])

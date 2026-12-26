@@ -93,7 +93,7 @@ public static class TimerScale
     }
 
     /// <summary>«15», «1 ч»: минуты без единиц, а часы с ними, чтобы не спутать.</summary>
-    public static string NameOf(int mark) => mark < 60 ? $"{mark}" : $"{mark / 60} ч";
+    public static string NameOf(int mark) => mark < 60 ? $"{mark}" : $"{mark / 60} {L("ч", "h")}";
 
     /// <summary>
     /// Время, набранное на клавиатуре: «25» — минуты, «1:30» — минута и тридцать секунд, «1:05:00» — час пять. Двоеточие на русской раскладке далеко, поэтому годится и точка, и запятая.

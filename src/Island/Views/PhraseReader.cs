@@ -71,7 +71,7 @@ sealed class PhraseReader(ICalendarService calendar, TextEditor phrase)
         if (IsEmpty) return [];
         var edit = EventPhrase.ParseEdit(phrase.Text, now, day, _picked?.Event ?? shown, _picked is not null, calendar.Own, calendar.Events);
         var plan = edit is null or { IsGuess: true } or { Question: EditQuestion.Missing or EditQuestion.OtherDay } ? EventPhrase.Parse(phrase.Text, now, day, WindowsLook.ToLocal) : null;
-        Option? created = plan is null ? null : new("записать", "записать новым", plan, null);
+        Option? created = plan is null ? null : new(L("записать", "save"), L("записать новым", "save as new"), plan, null);
         if (edit is null) return created is null ? [] : [created];
         if (edit.Kind == EditKind.Ask)
         {
@@ -82,15 +82,15 @@ sealed class PhraseReader(ICalendarService calendar, TextEditor phrase)
         // «Совещание на понедельник на 10», а одно совещание уже записано: скорее это новое, а правка — второй вариант.
         if (created is not null && edit.IsUnlikely) return [created, Describe(edit)];
         List<Option?> options = [Describe(edit)];
-        if (edit.IsGuess && created is not null) options.Add(created with { Verb = "записать новым", Other = "записать новым" });
-        else if (edit.Other is { } other) options.Add(Describe(other, isChoice: true));
+        if (edit.IsGuess && created is not null) options.Add(created with { Verb = L("записать новым", "save as new"), Other = L("записать новым", "save as new") });
+        if (edit.Other is { } other) options.Add(Describe(other, isChoice: true));
         return options;
     }
 
     /// <param name="isChoice">Речь о повторяющемся событии, и правка касается либо всех повторений, либо одного.</param>
     static Option Describe(EventEdit edit, bool isChoice = false)
     {
-        string verb = edit.Kind == EditKind.Delete ? "удалить" : "изменить", which = edit.IsSeries ? "все повторения" : "только это";
-        return isChoice || edit.Other is not null ? new($"{verb} {which}", which, null, edit) : new(verb, $"{verb} прежнее", null, edit);
+        string verb = edit.Kind == EditKind.Delete ? L("удалить", "delete") : L("изменить", "change"), which = edit.IsSeries ? L("все повторения", "all repeats") : L("только это", "only this one");
+        return isChoice || edit.Other is not null ? new($"{verb} {which}", which, null, edit) : new(verb, L($"{verb} прежнее", $"{verb} the existing one"), null, edit);
     }
 }

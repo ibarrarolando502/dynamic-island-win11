@@ -1,0 +1,478 @@
+# Фраза и ответ: название, начало, конец, весь день или часы, повторение, напоминания.
+dentist tomorrow at 3pm	Dentist | 2026-12-29 15:00 | 2026-12-29 16:00 | time | - | 10,0
+Lunch with Anna on Friday at 1	Lunch with Anna | 2027-01-01 13:00 | 2027-01-01 14:00 | time | - | 10,0
+meeting with Bob at 15:30 tomorrow	Meeting with Bob | 2026-12-29 15:30 | 2026-12-29 16:30 | time | - | 10,0
+call mom in 2 hours	Call mom | 2026-12-28 11:15 | 2026-12-28 12:15 | time | - | 10,0
+team standup every weekday at 9:30am	Team standup | 2026-12-28 09:30 | 2026-12-28 10:30 | time | FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR | 10,0
+yoga on Mondays and Thursdays at 7pm	Yoga | 2026-12-28 19:00 | 2026-12-28 20:00 | time | FREQ=WEEKLY;BYDAY=MO,TH | 10,0
+Vacation from January 5 to January 12	Vacation | 2027-01-05 00:00 | 2027-01-13 00:00 | day | - | -540
+Vacation Jan 5-12	Vacation | 2027-01-05 00:00 | 2027-01-13 00:00 | day | - | -540
+conference Jan 5 to 7	Conference | 2027-01-05 00:00 | 2027-01-08 00:00 | day | - | -540
+dinner at 8 on Saturday	Dinner | 2027-01-02 20:00 | 2027-01-02 21:00 | time | - | 10,0
+dinner tomorrow at 7	Dinner | 2026-12-29 19:00 | 2026-12-29 20:00 | time | - | 10,0
+breakfast with Kate tomorrow at 8	Breakfast with Kate | 2026-12-29 08:00 | 2026-12-29 09:00 | time | - | 10,0
+flight to London on January 15 at 6:40am	Flight to London | 2027-01-15 06:40 | 2027-01-15 07:40 | time | - | 10,0
+schedule a meeting with the design team for Wednesday at 11	Meeting with the design team | 2026-12-30 11:00 | 2026-12-30 12:00 | time | - | 10,0
+add doctor appointment on 5 January at 10:15	Doctor appointment | 2027-01-05 10:15 | 2027-01-05 11:15 | time | - | 10,0
+remind me to call the bank tomorrow at 10	Call the bank | 2026-12-29 10:00 | 2026-12-29 10:00 | time | - | 0
+remind me to take out the trash at 9pm every Tuesday	Take out the trash | 2026-12-29 21:00 | 2026-12-29 21:00 | time | FREQ=WEEKLY;BYDAY=TU | 0
+pay rent on the 1st of every month	Pay rent | 2027-01-01 00:00 | 2027-01-02 00:00 | day | FREQ=MONTHLY;BYMONTHDAY=1 | -540
+pay rent every month on the 1st and 15th	Pay rent | 2027-01-01 00:00 | 2027-01-02 00:00 | day | FREQ=MONTHLY;BYMONTHDAY=1,15 | -540
+book club on the first Monday of every month at 6pm	Book club | 2027-01-04 18:00 | 2027-01-04 19:00 | time | FREQ=MONTHLY;BYDAY=1MO | 10,0
+weekly sync on Tuesday at 2pm	Sync | 2026-12-29 14:00 | 2026-12-29 15:00 | time | FREQ=WEEKLY | 10,0
+gym every other day at 6pm	Gym | 2026-12-28 18:00 | 2026-12-28 19:00 | time | FREQ=DAILY;INTERVAL=2 | 10,0
+retro every 2 weeks on Friday at 4pm	Retro | 2027-01-01 16:00 | 2027-01-01 17:00 | time | FREQ=WEEKLY;INTERVAL=2;BYDAY=FR | 10,0
+interview from 3 to 4:30pm tomorrow	Interview | 2026-12-29 15:00 | 2026-12-29 16:30 | time | - | 10,0
+workshop 10am-12pm on Thursday	Workshop | 2026-12-31 10:00 | 2026-12-31 12:00 | time | - | 10,0
+between 2 and 4 pm plumber on Friday	Plumber | 2027-01-01 14:00 | 2027-01-01 16:00 | time | - | 10,0
+party on New Year's Eve at 10pm	Party | 2026-12-31 22:00 | 2026-12-31 23:00 | time | - | 10,0
+movie tonight at 8	Movie | 2026-12-28 20:00 | 2026-12-28 21:00 | time | - | 10,0
+coffee with Sam half past three tomorrow	Coffee with Sam | 2026-12-29 15:30 | 2026-12-29 16:30 | time | - | 10,0
+train at quarter to nine tomorrow morning	Train | 2026-12-29 08:45 | 2026-12-29 09:45 | time | - | 10,0
+Mom's birthday on March 3 every year	Mom's birthday | 2027-03-03 00:00 | 2027-03-04 00:00 | day | FREQ=YEARLY | -540
+exam in 3 days at noon	Exam | 2026-12-31 12:00 | 2026-12-31 13:00 | time | - | 10,0
+project deadline by Friday	Project deadline | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+submit the report by 5pm on Thursday	Submit the report | 2026-12-31 17:00 | 2026-12-31 18:00 | time | - | 10,0
+call with investors for 45 minutes on Tuesday at 11am	Call with investors | 2026-12-29 11:00 | 2026-12-29 11:45 | time | - | 10,0
+30 min call with Lee tomorrow at 5pm	Call with Lee | 2026-12-29 17:00 | 2026-12-29 17:30 | time | - | 10,0
+dentist next Tuesday at 9am	Dentist | 2027-01-05 09:00 | 2027-01-05 10:00 | time | - | 10,0
+hairdresser on Saturday at 11 for an hour and a half	Hairdresser | 2027-01-02 11:00 | 2027-01-02 12:30 | time | - | 10,0
+trip to Rome next week	Trip to Rome | 2027-01-04 00:00 | 2027-01-05 00:00 | day | - | -540
+visa interview on 1/15 at 9:30	Visa interview | 2027-01-15 09:30 | 2027-01-15 10:30 | time | - | 10,0
+visa interview on 15/1 at 9:30	Visa interview | 2027-01-15 09:30 | 2027-01-15 10:30 | time | - | 10,0
+meeting on 2027-01-20 at 14:00	Meeting | 2027-01-20 14:00 | 2027-01-20 15:00 | time | - | 10,0
+take pills every day at 8am and 8pm	Take pills and 8pm | 2026-12-29 08:00 | 2026-12-29 09:00 | time | FREQ=DAILY | 10,0
+swimming every Saturday morning	Swimming | 2027-01-02 09:00 | 2027-01-02 10:00 | time | FREQ=WEEKLY;BYDAY=SA | 10,0
+concert the day after tomorrow at 7:30 pm	Concert | 2026-12-30 19:30 | 2026-12-30 20:30 | time | - | 10,0
+meeting tomorrow at 10 remind me 30 minutes before	Meeting | 2026-12-29 10:00 | 2026-12-29 11:00 | time | - | 30,0
+flight on Sunday at 7am, remind me 1 day and 3 hours before	Flight | 2027-01-03 07:00 | 2027-01-03 08:00 | time | - | 1440,180,0
+standup tomorrow at 9 no reminder	Standup | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | -
+buy milk	-
+watch "Tomorrow never dies" on Friday at 9pm	Watch "Tomorrow never dies" | 2027-01-01 21:00 | 2027-01-01 22:00 | time | - | 10,0
+Dentist 15:00	Dentist | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+Zoom tomorrow 16-17	Zoom | 2026-12-29 16:00 | 2026-12-29 17:00 | time | - | 10,0
+I have a dentist appointment on Thursday at 2:15pm	Dentist appointment | 2026-12-31 14:15 | 2026-12-31 15:15 | time | - | 10,0
+the kids' play is on Friday evening	Kids' play | 2027-01-01 19:00 | 2027-01-01 20:00 | time | - | 10,0
+meet John at the station at 5	Meet John at the station | 2026-12-28 17:00 | 2026-12-28 18:00 | time | - | 10,0
+2 tickets for the show tomorrow at 7	2 tickets for the show | 2026-12-29 19:00 | 2026-12-29 20:00 | time | - | 10,0
+buy 3 pizzas tomorrow	Buy 3 pizzas | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+may be late tomorrow	May be late | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+water plants every 3 days	Water plants | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=DAILY;INTERVAL=3 | -540
+5 days in a row antibiotics at 9am from tomorrow	Antibiotics | 2026-12-29 09:00 | 2026-12-29 10:00 | time | FREQ=DAILY;COUNT=5 | 10,0
+all day hackathon on Saturday	Hackathon | 2027-01-02 00:00 | 2027-01-03 00:00 | day | - | -540
+car service on the 12th at 8:30	Car service | 2027-01-12 08:30 | 2027-01-12 09:30 | time | - | 10,0
+english lesson every Mon, Wed and Fri at 6pm until March 1	English lesson | 2026-12-28 18:00 | 2026-12-28 19:00 | time | FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20270301T235959 | 10,0
+lunch at noon on Thursday	Lunch | 2026-12-31 12:00 | 2026-12-31 13:00 | time | - | 10,0
+Meeting Friday 3pm	Meeting | 2027-01-01 15:00 | 2027-01-01 16:00 | time | - | 10,0
+doctor 5 Jan 14:30	Doctor | 2027-01-05 14:30 | 2027-01-05 15:30 | time | - | 10,0
+call Bob at 9:15	Call Bob | 2026-12-29 09:15 | 2026-12-29 10:15 | time | - | 10,0
+standup daily at 10	Standup | 2026-12-28 10:00 | 2026-12-28 11:00 | time | FREQ=DAILY | 10,0
+gym every Tuesday and Thursday at 7pm	Gym | 2026-12-29 19:00 | 2026-12-29 20:00 | time | FREQ=WEEKLY;BYDAY=TU,TH | 10,0
+Anna's birthday January 9	Anna's birthday | 2027-01-09 00:00 | 2027-01-10 00:00 | day | FREQ=YEARLY | -540
+team lunch on Wed at 12:30pm for 2 hours	Team lunch | 2026-12-30 12:30 | 2026-12-30 14:30 | time | - | 10,0
+picnic this weekend	Picnic | 2027-01-02 00:00 | 2027-01-04 00:00 | day | - | -540
+train from Boston on Sunday at 8:05 am	Train from Boston | 2027-01-03 08:05 | 2027-01-03 09:05 | time | - | 10,0
+read chapter 5 tomorrow evening	Read chapter 5 | 2026-12-29 19:00 | 2026-12-29 20:00 | time | - | 10,0
+webinar on February 2 from 10:00 to 11:30	Webinar | 2027-02-02 10:00 | 2027-02-02 11:30 | time | - | 10,0
+remind me to water the plants every Sunday at 10am	Water the plants | 2027-01-03 10:00 | 2027-01-03 10:00 | time | FREQ=WEEKLY;BYDAY=SU | 0
+appointment in two weeks at 3pm	Appointment | 2027-01-11 15:00 | 2027-01-11 16:00 | time | - | 10,0
+dentist on Jan. 5 at 4pm	Dentist | 2027-01-05 16:00 | 2027-01-05 17:00 | time | - | 10,0
+meeting with Tom at 11 p.m.	Meeting with Tom | 2026-12-28 23:00 | 2026-12-29 00:00 | time | - | 10,0
+parent-teacher conference next Thursday 5:30pm	Parent-teacher conference | 2027-01-07 17:30 | 2027-01-07 18:30 | time | - | 10,0
+# ranges, exceptions, short days
+wake up at 7 tomorrow	Wake up | 2026-12-29 07:00 | 2026-12-29 08:00 | time | - | 10,0
+sat 10am brunch	Brunch | 2027-01-02 10:00 | 2027-01-02 11:00 | time | - | 10,0
+brunch Sat 10am	Brunch | 2027-01-02 10:00 | 2027-01-02 11:00 | time | - | 10,0
+party sat night	Party | 2027-01-02 19:00 | 2027-01-02 20:00 | time | - | 10,0
+Sun protection cream tomorrow	Sun protection cream | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+sat down with Bob tomorrow	Sat down with Bob | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+yoga class Tue & Thu 7pm	Yoga class | 2026-12-29 19:00 | 2026-12-29 20:00 | time | FREQ=WEEKLY;BYDAY=TU,TH;COUNT=2 | 10,0
+standup every day at 9:45 except Friday	Standup | 2026-12-28 09:45 | 2026-12-28 10:45 | time | FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,SA,SU | 10,0
+work every weekday except Wednesday at 9am	Work | 2026-12-29 09:00 | 2026-12-29 10:00 | time | FREQ=WEEKLY;BYDAY=MO,TU,TH,FR | 10,0
+swim every day at 8am except Saturday and Sunday	Swim | 2026-12-29 08:00 | 2026-12-29 09:00 | time | FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR | 10,0
+remind me in 20 minutes to check the oven	Check the oven | 2026-12-28 09:35 | 2026-12-28 09:35 | time | - | 0
+remind me tomorrow at 9 to pay rent	Pay rent | 2026-12-29 09:00 | 2026-12-29 09:00 | time | - | 0
+remind me to talk to Bob on Friday	Talk to Bob | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+lunch 12-1	Lunch | 2026-12-28 12:00 | 2026-12-28 13:00 | time | - | 10,0
+lunch tomorrow 12-1	Lunch | 2026-12-29 12:00 | 2026-12-29 13:00 | time | - | 10,0
+meeting Friday 11-1	Meeting | 2027-01-01 11:00 | 2027-01-01 13:00 | time | - | 10,0
+work 9-5 every weekday	Work | 2026-12-29 09:00 | 2026-12-29 17:00 | time | FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR | 10,0
+meeting 2-3 tomorrow	Meeting | 2026-12-29 14:00 | 2026-12-29 15:00 | time | - | 10,0
+meeting 14-16 tomorrow	Meeting | 2026-12-29 14:00 | 2026-12-29 16:00 | time | - | 10,0
+class 9-11 Mondays	Class | 2027-01-04 09:00 | 2027-01-04 11:00 | time | FREQ=WEEKLY;BYDAY=MO | 10,0
+read pages 10-20 tomorrow	Read pages 10-20 | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+do exercises 10-15 for Monday	Do exercises 10-15 | 2027-01-04 00:00 | 2027-01-05 00:00 | day | - | -540
+buy 10-15 eggs tomorrow	Buy 10-15 eggs | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+10-15 people tomorrow	10-15 people | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+in 12-14 days call Bob	-
+room 10-12 tomorrow at 5pm	Room 10-12 | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+lunch 12-1 at the office tomorrow	Lunch at the office | 2026-12-29 12:00 | 2026-12-29 13:00 | time | - | 10,0
+# am and pm, ranges, numbers that are not hours, half-named days
+flight tomorrow at 5am	Flight | 2026-12-29 05:00 | 2026-12-29 06:00 | time | - | 10,0
+flight tomorrow at 3:20 am	Flight | 2026-12-29 03:20 | 2026-12-29 04:20 | time | - | 10,0
+taxi tomorrow 05:30	Taxi | 2026-12-29 05:30 | 2026-12-29 06:30 | time | - | 10,0
+Taxi 04:30	Taxi | 2026-12-29 04:30 | 2026-12-29 05:30 | time | - | 10,0
+call mom tonight at 8:30	Call mom | 2026-12-28 20:30 | 2026-12-28 21:30 | time | - | 10,0
+yoga tomorrow evening at 7:30	Yoga | 2026-12-29 19:30 | 2026-12-29 20:30 | time | - | 10,0
+call mom at 6:30	Call mom | 2026-12-29 06:30 | 2026-12-29 07:30 | time | - | 10,0
+call mom at 6	Call mom | 2026-12-28 18:00 | 2026-12-28 19:00 | time | - | 10,0
+meeting tomorrow at 9:30	Meeting | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+meeting tomorrow at 2:30	Meeting | 2026-12-29 14:30 | 2026-12-29 15:30 | time | - | 10,0
+meeting tomorrow from 10 to 12	Meeting | 2026-12-29 10:00 | 2026-12-29 12:00 | time | - | 10,0
+yoga tomorrow from 5 to 7	Yoga | 2026-12-29 17:00 | 2026-12-29 19:00 | time | - | 10,0
+class from 5 to 6pm	Class | 2026-12-28 17:00 | 2026-12-28 18:00 | time | - | 10,0
+class tomorrow from 5 to 6pm	Class | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+meeting at 10 to 12 tomorrow	Meeting | 2026-12-29 11:50 | 2026-12-29 12:50 | time | - | 10,0
+meeting at ten to twelve tomorrow	Meeting | 2026-12-29 11:50 | 2026-12-29 12:50 | time | - | 10,0
+meeting at quarter to 5 tomorrow	Meeting | 2026-12-29 16:45 | 2026-12-29 17:45 | time | - | 10,0
+buy 20 eggs tomorrow	Buy 20 eggs | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+order pizza for 20 people on Friday	Order pizza for 20 people | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+meeting in room 14 at 3pm tomorrow	Meeting in room 14 | 2026-12-29 15:00 | 2026-12-29 16:00 | time | - | 10,0
+Zoom 15.01 10:00	Zoom | 2027-01-15 10:00 | 2027-01-15 11:00 | time | - | 10,0
+Netflix 15.01	Netflix | 2027-01-15 00:00 | 2027-01-16 00:00 | day | - | -540
+dentist on Friday the 15th at 3pm	Dentist | 2027-01-15 15:00 | 2027-01-15 16:00 | time | - | 10,0
+pay rent on the 20th of next month	Pay rent | 2027-01-20 00:00 | 2027-01-21 00:00 | day | - | -540
+dentist a week from Friday at 3pm	Dentist | 2027-01-08 15:00 | 2027-01-08 16:00 | time | - | 10,0
+dentist a week from tomorrow at 3pm	Dentist | 2027-01-05 15:00 | 2027-01-05 16:00 | time | - | 10,0
+trade show on Friday from 9 to 5	Trade show | 2027-01-01 09:00 | 2027-01-01 17:00 | time | - | 10,0
+kids party on Saturday at 11	Kids party | 2027-01-02 11:00 | 2027-01-02 12:00 | time | - | 10,0
+buy movie tickets tomorrow at 10	Buy movie tickets | 2026-12-29 10:00 | 2026-12-29 11:00 | time | - | 10,0
+school play on Friday at 7	School play | 2027-01-01 19:00 | 2027-01-01 20:00 | time | - | 10,0
+run errands tomorrow at 6	Run errands | 2026-12-29 18:00 | 2026-12-29 19:00 | time | - | 10,0
+yoga tomorrow for 2 hours	Yoga for 2 hours | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+study on Saturday for 3 hours	Study for 3 hours | 2027-01-02 00:00 | 2027-01-03 00:00 | day | - | -540
+yoga for 2 hours tomorrow at 5pm	Yoga | 2026-12-29 17:00 | 2026-12-29 19:00 | time | - | 10,0
+Dinner with the Smiths on Saturday at 7	Dinner with the Smiths | 2027-01-02 19:00 | 2027-01-02 20:00 | time | - | 10,0
+Doctor's appointment Tuesday 10:15	Doctor's appointment | 2026-12-29 10:15 | 2026-12-29 11:15 | time | - | 10,0
+Pick up dry cleaning after work tomorrow	Pick up dry cleaning after work | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+Submit report by 5pm on Friday	Submit report | 2027-01-01 17:00 | 2027-01-01 18:00 | time | - | 10,0
+Team offsite Jan 11-13	Team offsite | 2027-01-11 00:00 | 2027-01-14 00:00 | day | - | -540
+Book club first Thursday of every month at 7pm	Book club | 2027-01-07 19:00 | 2027-01-07 20:00 | time | FREQ=MONTHLY;BYDAY=1TH | 10,0
+Change the oil on Jan 9	Change the oil | 2027-01-09 00:00 | 2027-01-10 00:00 | day | - | -540
+Car service next Thursday 8am	Car service | 2027-01-07 08:00 | 2027-01-07 09:00 | time | - | 10,0
+Pay electricity bill every month on the 10th	Pay electricity bill | 2027-01-10 00:00 | 2027-01-11 00:00 | day | FREQ=MONTHLY;BYMONTHDAY=10 | -540
+Parents visiting Jan 15 to Jan 18	Parents visiting | 2027-01-15 00:00 | 2027-01-19 00:00 | day | - | -540
+Parents visiting from Jan 15 to 18	Parents visiting | 2027-01-15 00:00 | 2027-01-19 00:00 | day | - | -540
+Yoga 6:30pm Mondays	Yoga | 2026-12-28 18:30 | 2026-12-28 19:30 | time | FREQ=WEEKLY;BYDAY=MO | 10,0
+Yoga Mondays and Wednesdays 6:30-7:30pm	Yoga | 2026-12-28 18:30 | 2026-12-28 19:30 | time | FREQ=WEEKLY;BYDAY=MO,WE | 10,0
+Zoom call w/ client tomorrow @ 11am	Zoom call w/ client | 2026-12-29 11:00 | 2026-12-29 12:00 | time | - | 10,0
+1:1 with Sarah every Monday at 2:30pm	1:1 with Sarah | 2026-12-28 14:30 | 2026-12-28 15:30 | time | FREQ=WEEKLY;BYDAY=MO | 10,0
+1:1 with Sarah tomorrow at 11	1:1 with Sarah | 2026-12-29 11:00 | 2026-12-29 12:00 | time | - | 10,0
+Interview at Google on 1/12 at 10am	Interview at Google | 2027-12-01 10:00 | 2027-12-01 11:00 | time | - | 10,0
+Take out the trash every Tuesday night	Take out the trash | 2026-12-29 19:00 | 2026-12-29 20:00 | time | FREQ=WEEKLY;BYDAY=TU | 10,0
+Trash every other Thursday	Trash | 2026-12-31 00:00 | 2027-01-01 00:00 | day | FREQ=WEEKLY;INTERVAL=2;BYDAY=TH | -540
+Flight to London Jan 20 6:45am	Flight to London | 2027-01-20 06:45 | 2027-01-20 07:45 | time | - | 10,0
+flight lands at 11:55pm on Friday	Flight lands | 2027-01-01 23:55 | 2027-01-02 00:55 | time | - | 10,0
+Conference call 3pm-4pm	Conference call | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+Conference call 3-4pm Friday	Conference call | 2027-01-01 15:00 | 2027-01-01 16:00 | time | - | 10,0
+Call the bank before noon tomorrow	Call the bank | 2026-12-29 12:00 | 2026-12-29 13:00 | time | - | 10,0
+Water plants every 3 days	Water plants | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=DAILY;INTERVAL=3 | -540
+dentist appointment in two weeks at 9am	Dentist appointment | 2027-01-11 09:00 | 2027-01-11 10:00 | time | - | 10,0
+meeting in an hour	Meeting | 2026-12-28 10:15 | 2026-12-28 11:15 | time | - | 10,0
+meeting in 2 hours	Meeting | 2026-12-28 11:15 | 2026-12-28 12:15 | time | - | 10,0
+meeting in half an hour	Meeting | 2026-12-28 09:45 | 2026-12-28 10:45 | time | - | 10,0
+Submit timesheet every Friday by 5pm	Submit timesheet | 2027-01-01 17:00 | 2027-01-01 18:00 | time | FREQ=WEEKLY;BYDAY=FR | 10,0
+kids' recital 15th at 4pm	Kids' recital | 2027-01-15 16:00 | 2027-01-15 17:00 | time | - | 10,0
+appointment on the 3rd at 11:30am	Appointment | 2027-01-03 11:30 | 2027-01-03 12:30 | time | - | 10,0
+Mom's birthday on March 3	Mom's birthday | 2027-03-03 00:00 | 2027-03-04 00:00 | day | FREQ=YEARLY | -540
+Anna's birthday March 3	Anna's birthday | 2027-03-03 00:00 | 2027-03-04 00:00 | day | FREQ=YEARLY | -540
+Anniversary dinner on June 12 at 8pm	Anniversary dinner | 2027-06-12 20:00 | 2027-06-12 21:00 | time | - | 10,0
+Vote on Tuesday	Vote | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+wedding Saturday June 5 2027 at 3pm	Wedding | 2027-06-05 15:00 | 2027-06-05 16:00 | time | - | 10,0
+Tennis at 5 with Mark on Sunday	Tennis with Mark | 2027-01-03 17:00 | 2027-01-03 18:00 | time | - | 10,0
+See the dentist Friday morning at 9	See the dentist | 2027-01-01 09:00 | 2027-01-01 10:00 | time | - | 10,0
+gym tonight	Gym | 2026-12-28 19:00 | 2026-12-28 20:00 | time | - | 10,0
+drinks tonight at 9	Drinks | 2026-12-28 21:00 | 2026-12-28 22:00 | time | - | 10,0
+lunch tomorrow	Lunch | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+Lunch with Kate at noon on Thursday	Lunch with Kate | 2026-12-31 12:00 | 2026-12-31 13:00 | time | - | 10,0
+call Bob at 9 tomorrow morning	Call Bob | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | 10,0
+call Bob tomorrow at 9 in the morning	Call Bob | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | 10,0
+sync Mon-Fri 9:30am	Sync | 2026-12-28 09:30 | 2026-12-28 10:30 | time | FREQ=DAILY;COUNT=5 | 10,0
+daily standup 9:30am	Standup | 2026-12-28 09:30 | 2026-12-28 10:30 | time | FREQ=DAILY | 10,0
+work from home on Friday	Work from home | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+stay at mom's from Friday to Sunday	Stay at mom's | 2027-01-01 00:00 | 2027-01-04 00:00 | day | - | -540
+movie at 8	Movie | 2026-12-28 20:00 | 2026-12-28 21:00 | time | - | 10,0
+movie tomorrow 8pm to 10pm	Movie | 2026-12-29 20:00 | 2026-12-29 22:00 | time | - | 10,0
+Party from 9pm till 2am on Saturday	Party | 2027-01-02 21:00 | 2027-01-03 02:00 | time | - | 10,0
+review slides 3-5 at 4pm	Review slides 3-5 | 2026-12-28 16:00 | 2026-12-28 17:00 | time | - | 10,0
+watch season 2 episode 5 tonight	Watch season 2 episode 5 | 2026-12-28 19:00 | 2026-12-28 20:00 | time | - | 10,0
+May 5 dentist	Dentist | 2027-05-05 00:00 | 2027-05-06 00:00 | day | - | -540
+dentist 5 May	Dentist | 2027-05-05 00:00 | 2027-05-06 00:00 | day | - | -540
+march for climate on Sunday at noon	March for climate | 2027-01-03 12:00 | 2027-01-03 13:00 | time | - | 10,0
+may go to the gym tomorrow	May go to the gym | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+the second meeting is on Monday at 3	Second meeting | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+lunch at 1 on Monday	Lunch | 2026-12-28 13:00 | 2026-12-28 14:00 | time | - | 10,0
+remind me every day at 9pm to take vitamins	Take vitamins | 2026-12-28 21:00 | 2026-12-28 21:00 | time | FREQ=DAILY | 0
+remind me on Monday to call Bob	Call Bob | 2027-01-04 00:00 | 2027-01-05 00:00 | day | - | -540
+remind me to call Bob on Monday at 10am	Call Bob | 2026-12-28 10:00 | 2026-12-28 10:00 | time | - | 0
+remind me about the dentist tomorrow at 8am	Dentist | 2026-12-29 08:00 | 2026-12-29 08:00 | time | - | 0
+Remind me at 5	Reminder | 2026-12-28 17:00 | 2026-12-28 17:00 | time | - | 0
+remind me in an hour	Reminder | 2026-12-28 10:15 | 2026-12-28 10:15 | time | - | 0
+don't forget milk tomorrow	Don't forget milk | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+meeting tomorrow at 15h	Meeting | 2026-12-29 15:00 | 2026-12-29 16:00 | time | - | 10,0
+meeting tomorrow at 1500	Meeting | 2026-12-29 15:00 | 2026-12-29 16:00 | time | - | 10,0
+meeting at 3.30pm tomorrow	Meeting | 2026-12-29 15:30 | 2026-12-29 16:30 | time | - | 10,0
+meeting tomorrow at 3 p.m.	Meeting | 2026-12-29 15:00 | 2026-12-29 16:00 | time | - | 10,0
+meeting tomorrow at 3 P.M. with Bob	Meeting with Bob | 2026-12-29 15:00 | 2026-12-29 16:00 | time | - | 10,0
+meeting tomorrow at 9 am - 10 am	Meeting | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | 10,0
+meeting tomorrow 9 am to 10 am	Meeting | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | 10,0
+From 9am to 11am tomorrow workshop	Workshop | 2026-12-29 09:00 | 2026-12-29 11:00 | time | - | 10,0
+Workshop tomorrow all day	Workshop | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+Workshop all day Friday	Workshop | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+2 hour workshop tomorrow at 9am	Workshop | 2026-12-29 09:00 | 2026-12-29 11:00 | time | - | 10,0
+90 minute workshop tomorrow at 9am	Workshop | 2026-12-29 09:00 | 2026-12-29 10:30 | time | - | 10,0
+workshop tomorrow at 9am for 90 minutes	Workshop | 2026-12-29 09:00 | 2026-12-29 10:30 | time | - | 10,0
+workshop tomorrow at 9am for an hour and a half	Workshop | 2026-12-29 09:00 | 2026-12-29 10:30 | time | - | 10,0
+recital on 15th at 4pm	Recital | 2027-01-15 16:00 | 2027-01-15 17:00 | time | - | 10,0
+rent due 1st	Rent | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+20th anniversary dinner tomorrow at 7	20th anniversary dinner | 2026-12-29 19:00 | 2026-12-29 20:00 | time | - | 10,0
+5th grade meeting tomorrow at 5pm	5th grade meeting | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+2nd interview tomorrow at 11	2nd interview | 2026-12-29 11:00 | 2026-12-29 12:00 | time | - | 10,0
+pay rent by the 5th	Pay rent | 2027-01-05 00:00 | 2027-01-06 00:00 | day | - | -540
+take medicine twice a day	Take medicine twice a day | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=DAILY | -540
+take medicine three times a day at 9am	Take medicine three times a day | 2026-12-29 09:00 | 2026-12-29 10:00 | time | FREQ=DAILY | 10,0
+swim once a week	Swim | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=WEEKLY | -540
+pay rent once a month	Pay rent | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=MONTHLY | -540
+train at 0630 tomorrow	Train | 2026-12-29 06:30 | 2026-12-29 07:30 | time | - | 10,0
+call 911 tomorrow	Call 911 | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+dentist moved to Friday	Dentist | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+lunch with Bob moved to 2pm	Lunch with Bob | 2026-12-28 14:00 | 2026-12-28 15:00 | time | - | 10,0
+refund for cancelled flight tomorrow	Refund for cancelled flight | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+party in 2027	-
+flight BA 1500 tomorrow at 6pm	Flight BA 1500 | 2026-12-29 18:00 | 2026-12-29 19:00 | time | - | 10,0
+# hours in words, parts of the day, lists of days
+haircut tomorrow at 5 and dinner at 8	Haircut and dinner at 8 | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+drop off kids at 8:15 tomorrow	Drop off kids | 2026-12-29 08:15 | 2026-12-29 09:15 | time | - | 10,0
+team lunch next Friday 1pm	Team lunch | 2027-01-08 13:00 | 2027-01-08 14:00 | time | - | 10,0
+call dad this evening	Call dad | 2026-12-28 19:00 | 2026-12-28 20:00 | time | - | 10,0
+call dad this evening at 7	Call dad | 2026-12-28 19:00 | 2026-12-28 20:00 | time | - | 10,0
+meeting this afternoon at 3	Meeting | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+breakfast with Tom on Sunday at 10	Breakfast with Tom | 2027-01-03 10:00 | 2027-01-03 11:00 | time | - | 10,0
+brunch Sunday 11	Brunch | 2027-01-03 11:00 | 2027-01-03 12:00 | time | - | 10,0
+coffee with Jane at 10:30 on Tuesday	Coffee with Jane | 2026-12-29 10:30 | 2026-12-29 11:30 | time | - | 10,0
+deadline: thesis on February 1st	Deadline: thesis | 2027-02-01 00:00 | 2027-02-02 00:00 | day | - | -540
+conference 10-12 February	Conference | 2027-02-10 00:00 | 2027-02-13 00:00 | day | - | -540
+conference February 10-12	Conference | 2027-02-10 00:00 | 2027-02-13 00:00 | day | - | -540
+vacation from 5 to 20 January	Vacation | 2027-01-05 00:00 | 2027-01-21 00:00 | day | - | -540
+vacation July 1-14	Vacation | 2027-07-01 00:00 | 2027-07-15 00:00 | day | - | -540
+holiday until January 10	Holiday | 2026-12-28 00:00 | 2027-01-11 00:00 | day | - | -540
+visit from the plumber tomorrow between 9 and 12	Visit from the plumber | 2026-12-29 09:00 | 2026-12-29 12:00 | time | - | 10,0
+plumber tomorrow 9 to 12	Plumber | 2026-12-29 09:00 | 2026-12-29 12:00 | time | - | 10,0
+plumber tomorrow between 8 and 10am	Plumber | 2026-12-29 08:00 | 2026-12-29 10:00 | time | - | 10,0
+exam on Monday 9:00-12:00	Exam | 2027-01-04 09:00 | 2027-01-04 12:00 | time | - | 10,0
+exam Monday 9-12	Exam | 2027-01-04 09:00 | 2027-01-04 12:00 | time | - | 10,0
+Lunch @ 1 tomorrow	Lunch | 2026-12-29 13:00 | 2026-12-29 14:00 | time | - | 10,0
+gym 7am Mon/Wed/Fri	Gym | 2026-12-30 07:00 | 2026-12-30 08:00 | time | FREQ=WEEKLY;BYDAY=MO,WE,FR;COUNT=3 | 10,0
+gym 7am on Mon, Wed and Fri every week	Gym | 2026-12-30 07:00 | 2026-12-30 08:00 | time | FREQ=WEEKLY;BYDAY=MO,WE,FR | 10,0
+gym every Mon, Wed, Fri at 7am until March 1	Gym | 2026-12-30 07:00 | 2026-12-30 08:00 | time | FREQ=WEEKLY;BYDAY=MO,WE,FR;UNTIL=20270301T235959 | 10,0
+gym every day until January 10 at 8am	Gym | 2026-12-29 08:00 | 2026-12-29 09:00 | time | FREQ=DAILY;UNTIL=20270110T235959 | 10,0
+standup every day at 9 from Monday	Standup | 2027-01-04 09:00 | 2027-01-04 10:00 | time | FREQ=DAILY | 10,0
+piano every Saturday from 10 to 11	Piano | 2027-01-02 10:00 | 2027-01-02 11:00 | time | FREQ=WEEKLY;BYDAY=SA | 10,0
+piano every Saturday 10-11am	Piano | 2027-01-02 10:00 | 2027-01-02 11:00 | time | FREQ=WEEKLY;BYDAY=SA | 10,0
+rent every month	Rent | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=MONTHLY | -540
+pay taxes every year on April 15	Pay taxes | 2027-04-15 00:00 | 2027-04-16 00:00 | day | FREQ=YEARLY | -540
+birthday of Anna on March 3	Birthday of Anna | 2027-03-03 00:00 | 2027-03-04 00:00 | day | FREQ=YEARLY | -540
+Tom's bday on March 3	Tom's bday | 2027-03-03 00:00 | 2027-03-04 00:00 | day | FREQ=YEARLY | -540
+take pills at 8am every day for 2 weeks	Take pills | 2026-12-29 08:00 | 2026-12-29 09:00 | time | FREQ=DAILY;UNTIL=20270111T235959 | 10,0
+take pills every day for 10 days	Take pills | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=DAILY;UNTIL=20270106 | -540
+antibiotics 7 days in a row at 9am	Antibiotics | 2026-12-29 09:00 | 2026-12-29 10:00 | time | FREQ=DAILY;COUNT=7 | 10,0
+first day at work on January 11	First day at work | 2027-01-11 00:00 | 2027-01-12 00:00 | day | - | -540
+last day of school on June 10	Last day of school | 2027-06-10 00:00 | 2027-06-11 00:00 | day | - | -540
+second dose of vaccine on February 3 at 10:40	Second dose of vaccine | 2027-02-03 10:40 | 2027-02-03 11:40 | time | - | 10,0
+Q1 planning on January 12 at 14:00	Q1 planning | 2027-01-12 14:00 | 2027-01-12 15:00 | time | - | 10,0
+5pm meeting	Meeting | 2026-12-28 17:00 | 2026-12-28 18:00 | time | - | 10,0
+5 pm meeting tomorrow	Meeting | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+tomorrow at five	Event | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+tomorrow five pm call	Call | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+call at 12	Call | 2026-12-28 12:00 | 2026-12-28 13:00 | time | - | 10,0
+call at 12 tomorrow	Call | 2026-12-29 12:00 | 2026-12-29 13:00 | time | - | 10,0
+sleep at 12am	Sleep | 2026-12-29 00:00 | 2026-12-29 01:00 | time | - | 10,0
+new phone on 3/1	New phone | 2027-01-03 00:00 | 2027-01-04 00:00 | day | - | -540
+see you on the 12th	See you | 2027-01-12 00:00 | 2027-01-13 00:00 | day | - | -540
+call mom at four tomorrow	Call mom | 2026-12-29 16:00 | 2026-12-29 17:00 | time | - | 10,0
+meeting at nine tomorrow	Meeting | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | 10,0
+lunch at one	Lunch | 2026-12-28 13:00 | 2026-12-28 14:00 | time | - | 10,0
+dinner at half past seven	Dinner | 2026-12-28 19:30 | 2026-12-28 20:30 | time | - | 10,0
+lunch from twelve to one tomorrow	Lunch | 2026-12-29 12:00 | 2026-12-29 13:00 | time | - | 10,0
+meeting from nine to five tomorrow	Meeting | 2026-12-29 09:00 | 2026-12-29 17:00 | time | - | 10,0
+buy a birthday gift on March 3	Buy a birthday gift | 2027-03-03 00:00 | 2027-03-04 00:00 | day | - | -540
+birthday party March 3 at 6pm	Birthday party | 2027-03-03 18:00 | 2027-03-03 19:00 | time | - | 10,0
+party at 2000 on Friday	Party | 2027-01-01 20:00 | 2027-01-01 21:00 | time | - | 10,0
+# numbers near the hours, written dates, days of the month
+meeting in room 5 at 3	Meeting in room 5 | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+flight 815 at 6pm	Flight 815 | 2026-12-28 18:00 | 2026-12-28 19:00 | time | - | 10,0
+table for 4 at 7pm Friday	Table for 4 | 2027-01-01 19:00 | 2027-01-01 20:00 | time | - | 10,0
+party for 8 at 9pm	Party for 8 | 2026-12-28 21:00 | 2026-12-28 22:00 | time | - | 10,0
+meeting #3 tomorrow at 2	Meeting #3 | 2026-12-29 14:00 | 2026-12-29 15:00 | time | - | 10,0
+3rd floor meeting tomorrow at 2	3rd floor meeting | 2026-12-29 14:00 | 2026-12-29 15:00 | time | - | 10,0
+call 3 people tomorrow	Call 3 people | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+lunch 12:30pm-1:30pm	Lunch | 2026-12-28 12:30 | 2026-12-28 13:30 | time | - | 10,0
+Sunday brunch 11-1	Brunch | 2027-01-03 11:00 | 2027-01-03 13:00 | time | - | 10,0
+Sunday 11-1 brunch	Brunch | 2027-01-03 11:00 | 2027-01-03 13:00 | time | - | 10,0
+10k run on Sunday at 9am	10k run | 2027-01-03 09:00 | 2027-01-03 10:00 | time | - | 10,0
+5k run Saturday 8am	5k run | 2027-01-02 08:00 | 2027-01-02 09:00 | time | - | 10,0
+24h fitness tomorrow at 6pm	24h fitness | 2026-12-29 18:00 | 2026-12-29 19:00 | time | - | 10,0
+2-day conference on January 5	2-day conference | 2027-01-05 00:00 | 2027-01-06 00:00 | day | - | -540
+gym every 2 weeks on Monday	Gym | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=WEEKLY;INTERVAL=2;BYDAY=MO | -540
+gym every second Monday	Gym | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=WEEKLY;INTERVAL=2;BYDAY=MO | -540
+bins every 3rd Thursday of the month	Bins | 2027-01-21 00:00 | 2027-01-22 00:00 | day | FREQ=MONTHLY;BYDAY=3TH | -540
+report on the last day of the month	Report | 2026-12-31 00:00 | 2027-01-01 00:00 | day | - | -540
+report on the last day of every month	Report | 2026-12-31 00:00 | 2027-01-01 00:00 | day | FREQ=MONTHLY;BYMONTHDAY=-1 | -540
+New Year's party on December 31 at 9pm	New Year's party | 2026-12-31 21:00 | 2026-12-31 22:00 | time | - | 10,0
+dentist next Tuesday at 4	Dentist | 2027-01-05 16:00 | 2027-01-05 17:00 | time | - | 10,0
+dentist Tuesday next week at 4	Dentist | 2027-01-05 16:00 | 2027-01-05 17:00 | time | - | 10,0
+trip in a week	Trip | 2027-01-04 00:00 | 2027-01-05 00:00 | day | - | -540
+trip in 10 days at 3pm	Trip | 2027-01-07 15:00 | 2027-01-07 16:00 | time | - | 10,0
+call tonight at 11:30	Call | 2026-12-28 23:30 | 2026-12-29 00:30 | time | - | 10,0
+party tomorrow night at 11	Party | 2026-12-29 23:00 | 2026-12-30 00:00 | time | - | 10,0
+drinks at midnight on Friday	Drinks | 2027-01-01 00:00 | 2027-01-01 01:00 | time | - | 10,0
+lunch noon Friday	Lunch | 2027-01-01 12:00 | 2027-01-01 13:00 | time | - | 10,0
+walk early tomorrow	Walk early | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+meeting after lunch tomorrow	Meeting after lunch | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+Tom arrives at 7:40pm on Sunday	Tom arrives | 2027-01-03 19:40 | 2027-01-03 20:40 | time | - | 10,0
+pick up package between 2pm and 4pm on Tuesday	Pick up package | 2026-12-29 14:00 | 2026-12-29 16:00 | time | - | 10,0
+doctor 01/05 at 9	Doctor | 2027-05-01 09:00 | 2027-05-01 10:00 | time | - | 10,0
+doctor 05.01.2027 at 9	Doctor | 2027-01-05 09:00 | 2027-01-05 10:00 | time | - | 10,0
+doctor 2027-01-05 at 9	Doctor | 2027-01-05 09:00 | 2027-01-05 10:00 | time | - | 10,0
+meeting 9.30 tomorrow	Meeting | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+meeting tomorrow 9.30-10.30	Meeting | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+meeting tomorrow at 9.30-10.30	Meeting | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+standup 9:30 daily	Standup | 2026-12-28 09:30 | 2026-12-28 10:30 | time | FREQ=DAILY | 10,0
+Friday at 6pm: dinner with parents	Dinner with parents | 2027-01-01 18:00 | 2027-01-01 19:00 | time | - | 10,0
+Dinner with parents - Friday 6pm	Dinner with parents | 2027-01-01 18:00 | 2027-01-01 19:00 | time | - | 10,0
+Fri 6pm dinner	Dinner | 2027-01-01 18:00 | 2027-01-01 19:00 | time | - | 10,0
+fri at 6 dinner	Dinner | 2027-01-01 18:00 | 2027-01-01 19:00 | time | - | 10,0
+Dinner Fri, Jan 8, 6pm	Dinner | 2027-01-08 18:00 | 2027-01-08 19:00 | time | - | 10,0
+Dinner on 8th of January at 6	Dinner | 2027-01-08 18:00 | 2027-01-08 19:00 | time | - | 10,0
+Dinner January 8th at 6	Dinner | 2027-01-08 18:00 | 2027-01-08 19:00 | time | - | 10,0
+Dinner 8 January 18:00	Dinner | 2027-01-08 18:00 | 2027-01-08 19:00 | time | - | 10,0
+dinner jan 8 6pm	Dinner | 2027-01-08 18:00 | 2027-01-08 19:00 | time | - | 10,0
+meeting 3pm today	Meeting | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+meeting today 3-4pm	Meeting | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+meeting at 3 today	Meeting | 2026-12-28 15:00 | 2026-12-28 16:00 | time | - | 10,0
+meeting today at 9	Meeting | 2026-12-28 21:00 | 2026-12-28 22:00 | time | - | 10,0
+meeting today at 8am	Meeting | 2026-12-28 08:00 | 2026-12-28 09:00 | time | - | 10,0
+exam 14th January 9am-12pm	Exam | 2027-01-14 09:00 | 2027-01-14 12:00 | time | - | 10,0
+trip 28 December - 3 January	Trip | 2026-12-28 00:00 | 2027-01-04 00:00 | day | - | -540
+trip Dec 28 to Jan 3	Trip | 2026-12-28 00:00 | 2027-01-04 00:00 | day | - | -540
+pay invoice by tomorrow	Pay invoice | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+pay invoice by tomorrow 5pm	Pay invoice | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+homework due Monday	Homework | 2027-01-04 00:00 | 2027-01-05 00:00 | day | - | -540
+homework due on Monday at 9am	Homework | 2027-01-04 09:00 | 2027-01-04 10:00 | time | - | 10,0
+visa expires March 15	Visa expires | 2027-03-15 00:00 | 2027-03-16 00:00 | day | - | -540
+Easter lunch April 4 1pm	Easter lunch | 2027-04-04 13:00 | 2027-04-04 14:00 | time | - | 10,0
+gym every 2nd Monday	Gym | 2026-12-28 00:00 | 2026-12-29 00:00 | day | FREQ=WEEKLY;INTERVAL=2;BYDAY=MO | -540
+gym every 2nd Monday of the month	Gym | 2027-01-11 00:00 | 2027-01-12 00:00 | day | FREQ=MONTHLY;BYDAY=2MO | -540
+bins on the 3rd Thursday of every month	Bins | 2027-01-21 00:00 | 2027-01-22 00:00 | day | FREQ=MONTHLY;BYDAY=3TH | -540
+pay rent on the last Friday of every month	Pay rent | 2027-01-29 00:00 | 2027-01-30 00:00 | day | FREQ=MONTHLY;BYDAY=-1FR | -540
+release 2.15 tomorrow	Release 2.15 | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+meeting tomorrow 9.30	Meeting | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+Friday 18.00 dinner	Dinner | 2027-01-01 18:00 | 2027-01-01 19:00 | time | - | 10,0
+dinner 18.30 Friday	Dinner | 2027-01-01 18:30 | 2027-01-01 19:30 | time | - | 10,0
+version 1.30 on Friday	Version 1.30 | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+party at 1930 on Friday	Party | 2027-01-01 19:30 | 2027-01-01 20:30 | time | - | 10,0
+# morning or evening, two things in one phrase, days of something else, holidays in the name
+dinner at Tony's tomorrow at 8	Dinner at Tony's | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+dinner with Bob and Alice tomorrow at 8	Dinner with Bob and Alice | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+breakfast with Bob and Alice tomorrow at 7	Breakfast with Bob and Alice | 2026-12-29 07:00 | 2026-12-29 08:00 | time | - | 10,0
+meet at 8 with Bob and Alice tomorrow evening	Meet with Bob and Alice | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+dinner with the kids tomorrow at 8	Dinner with the kids | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+wake up the kids at 7 tomorrow	Wake up the kids | 2026-12-29 07:00 | 2026-12-29 08:00 | time | - | 10,0
+wake-up call tomorrow at 6	Wake-up call | 2026-12-29 06:00 | 2026-12-29 07:00 | time | - | 10,0
+work tomorrow from 7 to 4	Work | 2026-12-29 07:00 | 2026-12-29 16:00 | time | - | 10,0
+work 7-3 tomorrow	Work | 2026-12-29 07:00 | 2026-12-29 15:00 | time | - | 10,0
+study for Friday's exam at 6pm	Study for Friday's exam | 2026-12-28 18:00 | 2026-12-28 19:00 | time | - | 10,0
+call Bob about Thursday's meeting at 5pm	Call Bob about Thursday's meeting | 2026-12-28 17:00 | 2026-12-28 18:00 | time | - | 10,0
+gym every day except weekends at 7am	Gym | 2026-12-29 07:00 | 2026-12-29 08:00 | time | FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR | 10,0
+bi-weekly sync on Tuesday at 2pm	Sync | 2026-12-29 14:00 | 2026-12-29 15:00 | time | FREQ=WEEKLY;INTERVAL=2 | 10,0
+yoga every week on Tuesday and Thursday at 7pm	Yoga | 2026-12-29 19:00 | 2026-12-29 20:00 | time | FREQ=WEEKLY;BYDAY=TU,TH | 10,0
+team lunch every month on the first Monday at 1	Team lunch | 2027-01-04 13:00 | 2027-01-04 14:00 | time | FREQ=MONTHLY;BYDAY=1MO | 10,0
+send invoice at the end of every month	Send invoice | 2026-12-31 00:00 | 2027-01-01 00:00 | day | FREQ=MONTHLY;BYMONTHDAY=-1 | -540
+party Saturday at 15 Elm St at 8pm	Party at 15 Elm St | 2027-01-02 20:00 | 2027-01-02 21:00 | time | - | 10,0
+camp for kids from 7 to 10 on Saturday at 2pm	Camp for kids from 7 to 10 | 2027-01-02 14:00 | 2027-01-02 15:00 | time | - | 10,0
+massage on Friday for 60 minutes	Massage for 60 minutes | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+morning run tomorrow for an hour	Morning run for an hour | 2026-12-29 00:00 | 2026-12-30 00:00 | day | - | -540
+game night on Friday for 3 hours	Game night for 3 hours | 2027-01-01 00:00 | 2027-01-02 00:00 | day | - | -540
+move furniture on Saturday from 10 to 12	Move furniture | 2027-01-02 10:00 | 2027-01-02 12:00 | time | - | 10,0
+vacation from the 5th to the 10th of January	Vacation | 2027-01-05 00:00 | 2027-01-11 00:00 | day | - | -540
+vacation from the 5th to the 20th	Vacation | 2027-01-05 00:00 | 2027-01-21 00:00 | day | - | -540
+New Year's Eve party at 10pm	New Year's Eve party | 2026-12-31 22:00 | 2026-12-31 23:00 | time | - | 10,0
+Halloween party at 8	Halloween party | 2027-10-31 20:00 | 2027-10-31 21:00 | time | - | 10,0
+Christmas Eve at Grandma's at 5	Christmas Eve at Grandma's | 2027-12-24 17:00 | 2027-12-24 18:00 | time | - | 10,0
+be at school by 7:45 tomorrow	Be at school | 2026-12-29 07:45 | 2026-12-29 08:45 | time | - | 10,0
+movie tomorrow at 9:30	Movie | 2026-12-29 21:30 | 2026-12-29 22:30 | time | - | 10,0
+bar mitzvah on Saturday at 10	Bar mitzvah | 2027-01-02 10:00 | 2027-01-02 11:00 | time | - | 10,0
+back to school night on Thursday at 6	Back to school night | 2026-12-31 18:00 | 2026-12-31 19:00 | time | - | 10,0
+donate blood on Friday at 5	Donate blood | 2027-01-01 17:00 | 2027-01-01 18:00 | time | - | 10,0
+yoga on Tuesday and Thursday next week at 5pm	Yoga | 2027-01-05 17:00 | 2027-01-05 18:00 | time | FREQ=WEEKLY;BYDAY=TU,TH;COUNT=2 | 10,0
+lunch the 20th with Anna at 1	Lunch with Anna | 2027-01-20 13:00 | 2027-01-20 14:00 | time | - | 10,0
+Dubai 10.01-20.01	Dubai | 2027-01-10 00:00 | 2027-01-21 00:00 | day | - | -540
+Dubai 10-20.01	Dubai | 2027-01-10 00:00 | 2027-01-21 00:00 | day | - | -540
+dinner tomorrow at 10	Dinner | 2026-12-29 22:00 | 2026-12-29 23:00 | time | - | 10,0
+party on Friday at 10	Party | 2027-01-01 22:00 | 2027-01-01 23:00 | time | - | 10,0
+birthday party on Saturday at 8	Birthday party | 2027-01-02 20:00 | 2027-01-02 21:00 | time | - | 10,0
+birthday party on Saturday at 11	Birthday party | 2027-01-02 11:00 | 2027-01-02 12:00 | time | - | 10,0
+buy dinner ingredients tomorrow at 9	Buy dinner ingredients | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | 10,0
+call Bob about dinner tomorrow at 9	Call Bob about dinner | 2026-12-29 09:00 | 2026-12-29 10:00 | time | - | 10,0
+concert tickets go on sale Friday at 10	Concert tickets go on sale | 2027-01-01 10:00 | 2027-01-01 11:00 | time | - | 10,0
+dinner prep tomorrow at 8	Dinner prep | 2026-12-29 08:00 | 2026-12-29 09:00 | time | - | 10,0
+night shift tomorrow at 8	Night shift | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+night shift from 7 to 7 tomorrow	Night shift | 2026-12-29 19:00 | 2026-12-30 07:00 | time | - | 10,0
+night shift tomorrow 10-6	Night shift | 2026-12-29 22:00 | 2026-12-30 06:00 | time | - | 10,0
+party from 9 to 2 on Saturday	Party | 2027-01-02 21:00 | 2027-01-03 02:00 | time | - | 10,0
+school concert on Friday at 9	School concert | 2027-01-01 09:00 | 2027-01-01 10:00 | time | - | 10,0
+date night Friday at 8	Date night | 2027-01-01 20:00 | 2027-01-01 21:00 | time | - | 10,0
+movie night Friday 8-10	Movie night | 2027-01-01 20:00 | 2027-01-01 22:00 | time | - | 10,0
+work tomorrow 8-5	Work | 2026-12-29 08:00 | 2026-12-29 17:00 | time | - | 10,0
+work from 6 to 2 tomorrow	Work | 2026-12-29 06:00 | 2026-12-29 14:00 | time | - | 10,0
+nursery tomorrow 7:30-3:30	Nursery | 2026-12-29 07:30 | 2026-12-29 15:30 | time | - | 10,0
+yoga tomorrow morning at 7:30	Yoga | 2026-12-29 07:30 | 2026-12-29 08:30 | time | - | 10,0
+yoga tomorrow at 7:30 in the morning	Yoga | 2026-12-29 07:30 | 2026-12-29 08:30 | time | - | 10,0
+yoga at 7:30 tomorrow morning	Yoga | 2026-12-29 07:30 | 2026-12-29 08:30 | time | - | 10,0
+dentist at 9:30, movie in the evening	Dentist, movie in the evening | 2026-12-28 09:30 | 2026-12-28 10:30 | time | - | 10,0
+dentist tomorrow at 9:30 movie in the evening	Dentist movie | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+dentist tomorrow at 9:30 and movie in the evening	Dentist and movie | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+meeting tomorrow at 7:00	Meeting | 2026-12-29 07:00 | 2026-12-29 08:00 | time | - | 10,0
+meeting tomorrow at 8:00	Meeting | 2026-12-29 08:00 | 2026-12-29 09:00 | time | - | 10,0
+call at 5:00 tomorrow	Call | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+flight tomorrow 6:00	Flight | 2026-12-29 06:00 | 2026-12-29 07:00 | time | - | 10,0
+run tomorrow at 6	Run | 2026-12-29 18:00 | 2026-12-29 19:00 | time | - | 10,0
+morning run tomorrow at 6	Morning run | 2026-12-29 06:00 | 2026-12-29 07:00 | time | - | 10,0
+morning run every day at 6	Morning run | 2026-12-29 06:00 | 2026-12-29 07:00 | time | FREQ=DAILY | 10,0
+go to work tomorrow at 7	Go to work | 2026-12-29 07:00 | 2026-12-29 08:00 | time | - | 10,0
+pick up kids from school at 3 tomorrow	Pick up kids from school | 2026-12-29 15:00 | 2026-12-29 16:00 | time | - | 10,0
+tonight at 12 fireworks	Fireworks | 2026-12-29 00:00 | 2026-12-29 01:00 | time | - | 10,0
+fireworks at midnight on December 31	Fireworks | 2027-01-01 00:00 | 2027-01-01 01:00 | time | - | 10,0
+Friday's meeting at 5pm	Meeting | 2027-01-01 17:00 | 2027-01-01 18:00 | time | - | 10,0
+tomorrow's gym at 7pm	Gym | 2026-12-29 19:00 | 2026-12-29 20:00 | time | - | 10,0
+Friday night dinner at 8	Dinner | 2027-01-01 20:00 | 2027-01-01 21:00 | time | - | 10,0
+prepare next week's agenda tomorrow at 5	Prepare next week's agenda | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+Christmas dinner at 6	Christmas dinner | 2027-12-25 18:00 | 2027-12-25 19:00 | time | - | 10,0
+Christmas shopping tomorrow at 5	Christmas shopping | 2026-12-29 17:00 | 2026-12-29 18:00 | time | - | 10,0
+Christmas party on January 7 at 6	Christmas party | 2027-01-07 18:00 | 2027-01-07 19:00 | time | - | 10,0
+Halloween costume shopping at 5	Halloween costume shopping | 2026-12-28 17:00 | 2026-12-28 18:00 | time | - | 10,0
+Valentine's day dinner at 8	Valentine's day dinner | 2027-02-14 20:00 | 2027-02-14 21:00 | time | - | 10,0
+New Year's Day brunch at 11	New Year's Day brunch | 2027-01-01 11:00 | 2027-01-01 12:00 | time | - | 10,0
+meeting from 9 to 5 on weekdays	Meeting | 2026-12-29 09:00 | 2026-12-29 17:00 | time | FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR | 10,0
+half marathon on Sunday at 8	Half marathon | 2027-01-03 08:00 | 2027-01-03 09:00 | time | - | 10,0
+lunch meeting at 12 tomorrow	Lunch meeting | 2026-12-29 12:00 | 2026-12-29 13:00 | time | - | 10,0
+drinks after work on Friday at 6	Drinks after work | 2027-01-01 18:00 | 2027-01-01 19:00 | time | - | 10,0
+at 8 dinner with Bob tomorrow	Dinner with Bob | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+meet Bob at 8 for drinks tomorrow	Meet Bob for drinks | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+tomorrow at 8 movie with Kate	Movie with Kate | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+8:30 dinner Friday	Dinner | 2027-01-01 20:30 | 2027-01-01 21:30 | time | - | 10,0
+lunch at 1, party at 9	Lunch, party at 9 | 2026-12-28 13:00 | 2026-12-28 14:00 | time | - | 10,0
+call mom, dinner at 8	Call mom, dinner | 2026-12-28 20:00 | 2026-12-28 21:00 | time | - | 10,0
+dinner, tomorrow at 8	Dinner | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+Dinner with Bob, Alice and Tom tomorrow at 8	Dinner with Bob, Alice and Tom | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+movie & dinner tomorrow at 7:30	Movie & dinner | 2026-12-29 19:30 | 2026-12-29 20:30 | time | - | 10,0
+wake up at 6 and go to work	Wake up and go to work | 2026-12-29 06:00 | 2026-12-29 07:00 | time | - | 10,0
+gym at 7 then breakfast	Gym then breakfast | 2026-12-28 19:00 | 2026-12-28 20:00 | time | - | 10,0
+breakfast at 7 then gym	Breakfast then gym | 2026-12-29 07:00 | 2026-12-29 08:00 | time | - | 10,0
+Dinner with Bob, dentist at 9:30 tomorrow	Dinner with Bob, dentist | 2026-12-29 09:30 | 2026-12-29 10:30 | time | - | 10,0
+dinner at St. Mary's tomorrow at 8	Dinner at St. Mary's | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+dinner with Dr. Brown tomorrow at 8	Dinner with Dr. Brown | 2026-12-29 20:00 | 2026-12-29 21:00 | time | - | 10,0
+dinner on Friday, at 8	Dinner | 2027-01-01 20:00 | 2027-01-01 21:00 | time | - | 10,0
+dinner - Friday at 8	Dinner | 2027-01-01 20:00 | 2027-01-01 21:00 | time | - | 10,0
+Dinner: Friday at 8	Dinner | 2027-01-01 20:00 | 2027-01-01 21:00 | time | - | 10,0
+Dinner (Friday at 8)	Dinner | 2027-01-01 20:00 | 2027-01-01 21:00 | time | - | 10,0

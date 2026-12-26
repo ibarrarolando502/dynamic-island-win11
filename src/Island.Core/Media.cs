@@ -139,6 +139,8 @@ public sealed record MediaSnapshot
     public required string Title { get; init; }
     public required string Artist { get; init; }
     public Cover? Cover { get; init; }
+    /// <summary>Имя программы, из которой идёт музыка, для Windows (AUMID).</summary>
+    public string App { get; init; } = "";
 
     public bool IsPlaying { get; init; }
     public bool CanPlayPause { get; init; }

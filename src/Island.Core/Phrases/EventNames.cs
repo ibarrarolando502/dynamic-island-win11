@@ -18,7 +18,8 @@ static class EventNames
     static readonly string[] s_prefixes = ["пере", "при", "по", "со", "за", "от", "вы", "до", "на", "об", "с", "о", "у"];
 
     /// <summary>Слова, которых в календаре много: по ним одним событие не узнать.</summary>
-    static readonly string[] s_common = ["встреч", "созвон", "звонок", "звонк", "урок", "занят", "прием", "запис", "поход", "визит", "событ", "мероприят", "напомин", "ден", "рожден", "поездк", "дел", "созван"];
+    static readonly string[] s_common = ["встреч", "созвон", "звонок", "звонк", "урок", "занят", "прием", "запис", "поход", "визит", "событ", "мероприят", "напомин", "ден", "рожден", "поездк", "дел", "созван",
+        "meeting", "call", "lesson", "class", "appointment", "visit", "event", "session", "birthday", "trip", "talk", "practice"];
 
     /// <summary>Как ещё называют то же самое. Здесь начала слов.</summary>
     static readonly string[][] s_synonyms = [["вылет", "рейс", "самолет", "перелет"], ["врач", "доктор"], ["стоматолог", "зуб", "дантист"], ["заказчик", "клиент"], ["планерк", "летучк", "пятиминутк"], ["оплат", "оплач"], ["инет", "интернет"], ["парикмах", "стрижк", "барбер"], ["кин", "фильм", "сеанс"], ["комп", "компьютер"], ["отпуск", "каникул"],
@@ -51,7 +52,10 @@ static class EventNames
     };
 
     /// <summary>Предлоги и союзы: названия по ним не различить.</summary>
-    static bool IsSmall(string word) => word is "на" or "во" or "со" or "ко" or "по" or "от" or "до" or "за" or "из" or "об" or "обо" or "про" or "для" or "под" or "при" or "или" or "не" or "ни" or "же" or "ли" or "бы" or "то";
+    static bool IsSmall(string word) => IsSmallEnglish(word) || word is "на" or "во" or "со" or "ко" or "по" or "от" or "до" or "за" or "из" or "об" or "обо" or "про" or "для" or "под" or "при" or "или" or "не" or "ни" or "же" or "ли" or "бы" or "то";
+
+    /// <summary>По одному «with» «cancel meeting with Bob» — не про «Meeting with Oleg».</summary>
+    public static bool IsSmallEnglish(string word) => word is "an" or "the" or "with" or "to" or "for" or "and" or "or" or "at" or "in" or "on" or "of" or "by" or "from" or "about" or "my" or "our" or "your" or "his" or "her" or "their" or "is" or "are" or "it" or "its" or "this" or "that";
 
     /// <summary>Сколько значит это слово названия: одно «встреча» говорит о событии вдвое меньше, чем «заказчик».</summary>
     public static double WeightOf(string word) => IsCommon(word) || word.Length > 4 && (word.EndsWith("ть", StringComparison.Ordinal) || word.EndsWith("ти", StringComparison.Ordinal)) ? 0.5 : 1;
@@ -88,6 +92,7 @@ static class EventNames
 
     static string StemOf(string word)
     {
+        if (word.Length > 3 && word[^1] == 's' && word[^2] is >= 'a' and <= 'z' and not ('s' or 'u' or 'i')) return word[..^1]; // «calls» и «call»
         foreach (string ending in s_endings)
             if (word.Length >= ending.Length + 3 && word.EndsWith(ending, StringComparison.Ordinal)) return word[..^ending.Length];
         return word;

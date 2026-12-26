@@ -36,6 +36,21 @@ public interface IVolumeService
     void ToggleMute();
 }
 
+/// <summary>Громкость программы, из которой идёт музыка. Windows ведёт её отдельно от общей, и видно её в микшере громкости.</summary>
+public interface IPlayerVolume
+{
+    /// <summary>Место на такой же шкале, как у общей громкости, 0..1; null, если в прошлый раз звука этой программы не нашлось.</summary>
+    float? Level { get; }
+    bool IsMuted { get; }
+
+    /// <summary>Ответ на <see cref="Step"/>. Приходит и на краю шкалы, где менять уже нечего.</summary>
+    event Action? Answered;
+
+    /// <summary>Прибавляет или убавляет, не трогая ни общей громкости, ни других программ: прибавка заодно включает звук.</summary>
+    /// <param name="media">Что играет: по нему узнаётся и программа.</param>
+    void Step(MediaSnapshot media, float by);
+}
+
 public enum SoundDeviceKind { Speakers, Headphones, Monitor, Laptop }
 
 /// <param name="Name">Полное имя, какое пишет Windows: «Динамики (Realtek(R) Audio)».</param>

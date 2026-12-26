@@ -36,7 +36,7 @@ public static class XlsxWriter
         while (source.MoveNext())
         {
             if (number % 1000 == 0) cancel.ThrowIfCancellationRequested();
-            if (number == MaxRows) throw new WorkException($"в файле больше {MaxRows:N0} строк, а в Excel больше не помещается");
+            if (number == MaxRows) throw new WorkException(L($"в файле больше {MaxRows:N0} строк, а в Excel больше не помещается", $"the file has more than {MaxRows:N0} rows, the most Excel can hold"));
             WriteRow(writer, source.Current, ++number);
         }
         writer.Write("</sheetData></worksheet>");
@@ -91,7 +91,7 @@ public static class XlsxWriter
     static string SheetName(string name)
     {
         string clean = string.Concat(name.Select(letter => @"[]:*?/\".Contains(letter) ? '_' : letter)).Trim('\'', ' ');
-        return clean.Length == 0 ? "Лист1" : clean.Length > 31 ? clean[..31] : clean;
+        return clean.Length == 0 ? L("Лист1", "Sheet1") : clean.Length > 31 ? clean[..31] : clean;
     }
 
     /// <summary>Знаки, которых в XML быть не может, пропадают: иначе Excel счёл бы испорченным весь файл.</summary>

@@ -25,8 +25,6 @@ static class Installer
     static readonly string s_folder = Path.Combine(FolderOf(Environment.SpecialFolder.LocalApplicationData), "Programs", Program.Name);
     /// <summary>Сюда встаёт программа.</summary>
     static readonly string s_target = Path.Combine(s_folder, Program.Name + ".exe");
-    static readonly string s_menuLink = Path.Combine(FolderOf(Environment.SpecialFolder.Programs), Program.Title + ".lnk");
-    static readonly string s_desktopLink = Path.Combine(FolderOf(Environment.SpecialFolder.DesktopDirectory), Program.Title + ".lnk");
 
     static string FolderOf(Environment.SpecialFolder folder) => Environment.GetFolderPath(folder);
 
@@ -51,7 +49,7 @@ static class Installer
     /// <summary>Работает ли сейчас сама поставленная программа, а не её копия из другой папки.</summary>
     public static bool IsRunningInstalled => s_target.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
 
-    public static bool HasDesktopLink => PointsHere(s_desktopLink);
+    public static bool HasDesktopLink => Array.Exists(LinksIn(Environment.SpecialFolder.DesktopDirectory), PointsHere);
 
     /// <summary>Сколько места займёт программа, в мегабайтах.</summary>
     public static int Megabytes => (int)Math.Round(new FileInfo(Environment.ProcessPath!).Length / 1048576.0);
@@ -64,9 +62,8 @@ static class Installer
         CloseIsland();
         report(0.1);
         Copy(part => report(0.1 + 0.7 * part));
-        CreateLink(s_menuLink);
-        if (hasDesktopLink) CreateLink(s_desktopLink);
-        else if (HasDesktopLink) File.Delete(s_desktopLink);
+        PutLink(Environment.SpecialFolder.Programs, isWanted: true);
+        PutLink(Environment.SpecialFolder.DesktopDirectory, hasDesktopLink);
         new AppSettings().SetStartup(startsWithWindows ? s_target : null);
         Register();
         report(1);
@@ -162,7 +159,7 @@ static class Installer
         {
             for (double until = Core.Clock.Now + 10; PInvoke.FindWindow(name, null) is { IsNull: false } window; Thread.Sleep(50))
             {
-                if (Core.Clock.Now > until) throw new SetupException("Остров открыт и не закрывается. Закройте его сами и попробуйте ещё раз");
+                if (Core.Clock.Now > until) throw new SetupException(L("Остров открыт и не закрывается. Закройте его сами и попробуйте ещё раз", "The island is open and will not close. Close it yourself and try again"));
                 if (name == Signals.WindowClass) HasClosedIsland = true;
                 uint id;
                 PInvoke.GetWindowThreadProcessId(window, &id);
@@ -184,8 +181,8 @@ static class Installer
     {
         CloseIsland();
         new AppSettings().SetStartup(null);
-        foreach (string link in (ReadOnlySpan<string>)[s_menuLink, s_desktopLink])
-            if (PointsHere(link)) File.Delete(link);
+        PutLink(Environment.SpecialFolder.Programs, isWanted: false);
+        PutLink(Environment.SpecialFolder.DesktopDirectory, isWanted: false);
         Registry.CurrentUser.DeleteSubKeyTree(AppsKey, throwOnMissingSubKey: false);
         HistoryFile.Delete(); // чужие сообщения без острова хранить незачем
         NotificationCheck.Forget();
@@ -211,10 +208,22 @@ static class Installer
 
     // ---- Ярлыки ----
 
+    /// <summary>Ярлык назван на языке, на котором остров поставили. С тех пор язык могли сменить, поэтому свой узнаётся под любым из имён.</summary>
+    static string[] LinksIn(Environment.SpecialFolder folder) => [.. Program.Titles.Select(title => Path.Combine(FolderOf(folder), title + ".lnk"))];
+
+    /// <summary>Оставляет в этой папке один ярлык с нынешним именем или ни одного.</summary>
+    static void PutLink(Environment.SpecialFolder folder, bool isWanted)
+    {
+        string own = Path.Combine(FolderOf(folder), Program.Title + ".lnk");
+        foreach (string link in LinksIn(folder))
+            if (!(isWanted && link == own) && PointsHere(link)) File.Delete(link);
+        if (isWanted) CreateLink(own);
+    }
+
     static unsafe void CreateLink(string link)
     {
         PInvoke.CoCreateInstance(typeof(ShellLink).GUID, null, CLSCTX.CLSCTX_INPROC_SERVER, out IShellLinkW* its).ThrowOnFailure();
-        fixed (char* path = s_target, folder = s_folder, about = "Остров у верхнего края экрана")
+        fixed (char* path = s_target, folder = s_folder, about = L("Остров у верхнего края экрана", "An island at the top of the screen"))
         {
             its->SetPath(path);
             its->SetWorkingDirectory(folder);
@@ -249,9 +258,9 @@ static class Installer
     public static string Reason(Exception e) => e switch
     {
         SetupException => e.Message,
-        UnauthorizedAccessException or SecurityException => "Windows не дала заменить файл программы. Возможно, его держит антивирус",
-        IOException when (uint)e.HResult is 0x80070070 or 0x80070027 => "На диске не хватает места",
-        IOException => "Файл программы занят. Подождите минуту и попробуйте ещё раз",
-        _ => $"Что-то пошло не так: {e.Message}",
+        UnauthorizedAccessException or SecurityException => L("Windows не дала заменить файл программы. Возможно, его держит антивирус", "Windows did not let the program file be replaced. An antivirus may be holding it"),
+        IOException when (uint)e.HResult is 0x80070070 or 0x80070027 => L("На диске не хватает места", "There is not enough disk space"),
+        IOException => L("Файл программы занят. Подождите минуту и попробуйте ещё раз", "The program file is busy. Wait a minute and try again"),
+        _ => L($"Что-то пошло не так: {e.Message}", $"Something went wrong: {e.Message}"),
     };
 }

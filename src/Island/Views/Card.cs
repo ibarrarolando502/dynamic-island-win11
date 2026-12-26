@@ -8,8 +8,8 @@ namespace Island.Views;
 /// <summary>Раскрытый остров показывает одну карточку. Меню на ней нет: другую открывают своей клавишей.</summary>
 abstract class Card(Painter painter, float height) : Section(painter, default)
 {
-    /// <summary>Ширина у всех карточек одна: когда их сменяют, края острова стоят на месте.</summary>
-    public const float Width = 422;
+    /// <summary>Ширина у всех карточек одна: когда их сменяют, края острова стоят на месте. Задаёт её календарь, где рядом со списком событий стоят месяц и время.</summary>
+    public const float Width = 492;
     /// <summary>Выше карточек не бывает: под такую готово окно острова.</summary>
     public const float MaxHeight = 380;
 

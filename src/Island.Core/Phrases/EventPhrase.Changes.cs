@@ -25,6 +25,8 @@ public sealed partial class EventPhrase
             // «Удали все тренировки на следующей неделе»
             if (own.Rule is not null && candidate.IsDayNamed && wish.IsAll && wish.Found.Find(match => match is { Kind: Kind.Day, Week: not null } or { Kind: Kind.Day, Last: not null }) is { } range
                 && new OwnCalendar(own).Between(SpanOf(range).From, SpanOf(range).To).ToList() is { Count: > 1 } several) return new(EditKind.Delete, several);
+            // «Отмени тренировку во вторник и в четверг»
+            if (wish.Found.Find(IsSeveral) is { } named && SpansOf(named, wish).SelectMany(span => new OwnCalendar(own).Between(span.From, span.To)).Where(other => CalendarFile.LeavesAt(other) > _instant).ToList() is { Count: > 1 } each) return new(EditKind.Delete, each);
             var single = new EventEdit(EditKind.Delete, [item], isSeries);
             return own.Rule is null ? single : single with { Other = single with { IsSeries = !isSeries } };
         }

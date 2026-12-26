@@ -68,7 +68,7 @@ static unsafe partial class WindowOwner
     }
 
     /// <summary>Имя программы из магазина: его знает сам процесс.</summary>
-    static string? PackageOf(uint id)
+    public static string? PackageOf(uint id)
     {
         var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, id);
         if (process.IsNull) return null;

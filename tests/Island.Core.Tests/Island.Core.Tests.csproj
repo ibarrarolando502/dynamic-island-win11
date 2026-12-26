@@ -16,5 +16,6 @@
   <ItemGroup>
     <None Update="Phrases.tsv" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Edits.tsv" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="English.tsv" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

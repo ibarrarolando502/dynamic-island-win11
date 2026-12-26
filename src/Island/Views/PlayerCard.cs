@@ -14,7 +14,7 @@ sealed class PlayerCard : Card
 {
     public const float CoverSize = 74;
     const float CoverSide = 23, TextLeft = CoverSide + CoverSize + 22, BarsHeight = 15, BarsRight = Width - 32, BarWidth = 2.5f, BarGap = 2.9f;
-    const float SeekMiddle = 124, TimeLeft = 27, TimeGap = 13, ButtonsMiddle = 178, ButtonStep = 76.5f, FullHeight = 230, SeekRow = 44;
+    const float SeekMiddle = 124, TimeLeft = 27, TimeGap = 13, ButtonsMiddle = 178, ButtonStep = 88, FullHeight = 230, SeekRow = 44;
     /// <summary>Насколько список устройств заходит на нижнее поле карточки и сколько поля остаётся под ним самим.</summary>
     const float ListRise = 18, ListBottom = 22;
     /// <summary>Столько секунд на месте исполнителя написано, куда теперь идёт звук.</summary>
@@ -67,7 +67,7 @@ sealed class PlayerCard : Card
             bool isOn = current.Repeat != MediaRepeat.Track;
             media.SetRepeat(isOn);
             _repeat!.Pop();
-            Say!(isOn ? Icons.RepeatOne : Icons.Repeat, isOn ? "Трек повторяется" : "Повтор выключен");
+            Say!(isOn ? Icons.RepeatOne : Icons.Repeat, isOn ? L("Трек повторяется", "Repeating this track") : L("Повтор выключен", "Repeat off"));
         });
         _back = Button(-1, 0, media.Previous, brush => new PlayerGlyphs(painter.Compositor, brush, s_button / 2).Skip(isBack: true));
         _play = Button(0, 0, media.TogglePlayPause, brush =>
@@ -154,7 +154,7 @@ sealed class PlayerCard : Card
 
     public override void Close() => _isOpen = _isListOpen = false;
 
-    /// <summary>Колесо над плеером меняет громкость: за этим к нему чаще всего и тянутся.</summary>
+    /// <summary>Колесо над плеером меняет громкость самой музыки, а не общую: для той есть клавиши.</summary>
     public required Action<int> ChangeVolume { get; init; }
 
     /// <summary>Короткий ответ у нижнего края карточки.</summary>
@@ -183,7 +183,7 @@ sealed class PlayerCard : Card
             _seek.Cancel();
         }
         _cover.Set(media?.Cover, Icons.Music);
-        _title.Set(media?.Title ?? "Ничего не играет", Palette.Ink);
+        _title.Set(media?.Title ?? L("Ничего не играет", "Nothing is playing"), Palette.Ink);
 
         // Звук переключили, здесь или в самой Windows: на пару секунд написано, куда.
         var device = _devices.Current;
@@ -194,7 +194,7 @@ sealed class PlayerCard : Card
             _shownDevice = name;
         }
         bool hasNotice = now < _noticeUntil;
-        _artist.Set(hasNotice ? _shownDevice : media is null ? "Включите музыку" : media.Artist, Palette.Quiet);
+        _artist.Set(hasNotice ? _shownDevice : media is null ? L("Включите музыку", "Play some music") : media.Artist, Palette.Quiet);
 
         _repeat.Set(media?.Repeat == MediaRepeat.Track ? Icons.RepeatOne : Icons.Repeat, media is { Repeat: not MediaRepeat.None } ? Palette.Ink : Palette.Quiet, media is { CanRepeat: true });
         _back.Set("", Palette.Ink, media is { CanPrevious: true });

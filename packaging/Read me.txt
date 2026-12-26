@@ -1,0 +1,47 @@
+﻿THE ISLAND
+
+A black capsule at the top of the screen for Windows 11: music, a calendar, a timer, notifications, files, volume and brightness.
+
+
+HOW TO INSTALL
+
+1. Unpack the archive and run DynamicIslandSetup.exe.
+2. Windows may warn that it does not know the program: it has no paid digital signature. Click "More info", then "Run anyway".
+3. Click "Install". No administrator rights needed.
+
+Needs Windows 11 22H2 or later, 64-bit.
+
+On the first start the island tells what it can do. The tips are always in the menu of its icon by the clock.
+The island speaks English and Russian and picks the one that suits your Windows. To change it, open the settings, "Island", "Language".
+
+
+MAIN KEYS
+
+Ctrl+Alt+P   player
+Ctrl+Alt+C   calendar
+Ctrl+Alt+N   new event: just type what and when, "dentist tomorrow at 3pm"
+Ctrl+Alt+T   timer
+Ctrl+Alt+F   files
+Ctrl+Alt+U   notifications and their history
+Ctrl+Alt+L   favorite tracks
+Ctrl+Alt+H   hide or show the island
+
+The same shortcut closes the card. All keys can be changed in the settings: click the island icon by the clock.
+
+The mouse works too: rest the pointer on the island and it opens. Music or the clock is on the left, then the timer, files are on the right; the one under the pointer opens.
+The mouse wheel over the player changes the volume of the music itself, the volume keys change the volume of Windows.
+
+
+HOW TO REMOVE
+
+Windows Settings, "Apps", "Installed apps", "Island", "Uninstall". Events and settings stay unless you turn on "With events and settings".
+
+
+WHAT GOES ONLINE
+
+Holidays: only the country code.
+Updates: once a day the island asks GitHub for a new version, downloads it and installs it while you are away. To turn this off: settings, "Update by itself".
+Your calendar, if you gave the island a link to it.
+When you turn HTML into PDF, an invisible browser loads what the page itself refers to.
+Clicking a favorite track opens a YouTube search in the browser.
+Nothing else.

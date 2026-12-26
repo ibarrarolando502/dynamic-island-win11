@@ -20,7 +20,7 @@ sealed record ShelfTile(ShelfItem? File, int Count);
 sealed class FilesCard : Card
 {
     const int Columns = 5;
-    const float Side = 27, Top = 25, PictureSize = 60, PictureRadius = 12, Gap = (Width - 2 * Side - Columns * PictureSize) / (Columns - 1), Step = PictureSize + Gap;
+    const float Side = 27, Top = 25, PictureSize = 70, PictureRadius = 14, Gap = (Width - 2 * Side - Columns * PictureSize) / (Columns - 1), Step = PictureSize + Gap;
     const float NameTop = PictureSize + 6, NameHeight = 18, TileHeight = NameTop + NameHeight, TilesBottom = Top + TileHeight;
     /// <summary>Крестик выступает за угол картинки, и списку нужно место над ней.</summary>
     const float Overhang = 9;
@@ -112,12 +112,12 @@ sealed class FilesCard : Card
     {
         if (!isEmpty) _removed = [];
         bool canRestore = _removed.Count > 0;
-        _empty.Set(isEmpty ? "Перетащите файлы на остров" : "", Palette.Quiet);
+        _empty.Set(isEmpty ? L("Перетащите файлы на остров", "Drag files onto the island") : "", Palette.Quiet);
         _empty.Place(new(Side, canRestore ? -16 : 0));
         if (canRestore)
         {
             _back ??= Add(new GlyphButton(Painter, new(Width / 2, QuietHeight / 2 + 17), new(170, 34), TextStyle.Strong, () => _shelf.Add([.. _removed.Select(item => item.Path)])));
-            _back.Set($"Вернуть {DayText.Count(_removed.Count, "файл", "файла", "файлов")}", Palette.Soft);
+            _back.Set(L("Вернуть ", "Bring back ") + DayText.Count(_removed.Count, "файл", "файла", "файлов", "file", "files"), Palette.Soft);
         }
         _back?.Show(canRestore);
     }
@@ -180,9 +180,9 @@ sealed class FilesCard : Card
         string[] paths = [.. items.Select(item => item.Path)];
         _offers.Set(
         [
-            ("В архив", () => _jobs.Zip(paths)),
-            ("В папку", () => _jobs.Move(paths, null)),
-            ("Убрать", () =>
+            (L("В архив", "Zip"), () => _jobs.Zip(paths)),
+            (L("В папку", "Move"), () => _jobs.Move(paths, null)),
+            (L("Убрать", "Remove"), () =>
             {
                 _shelf.Remove(items);
                 if (items.Length > 1) _removed = items;
@@ -231,7 +231,7 @@ sealed class FilesCard : Card
         public Tile(Painter painter, Vector2 position, FilesCard card) : base(painter)
         {
             (_painter, _card) = (painter, card);
-            _picture = new(painter, position, PictureSize, PictureRadius, inset: 10);
+            _picture = new(painter, position, PictureSize, PictureRadius, inset: 12);
             _name = new(painter, TextStyle.Caption, position + new Vector2(-Gap / 2, NameTop), new(Step, NameHeight), TextAlignment.Center);
             var body = painter.Compositor.CreateContainerVisual();
             body.Children.InsertAtTop(_picture.Visual);
@@ -256,7 +256,7 @@ sealed class FilesCard : Card
             _remove.Show(item.File is not null && !isAside);
             _remove.Reveal(isHovered && !isAside);
             _picture.Set(item.File?.Icon, item.File is not { } file ? Icons.Files : file.IsFolder ? Icons.Folder : Icons.File, Palette.Plate);
-            _name.Set(item.File is { } its ? Fit(its.Name) : $"Все {item.Count}", isLit ? Palette.Ink : Palette.Quiet);
+            _name.Set(item.File is { } its ? Fit(its.Name) : L($"Все {item.Count}", $"All {item.Count}"), isLit ? Palette.Ink : Palette.Quiet);
 
             // Пока речь об одном файле, остальные притихают.
             float opacity = !isAside ? 1 : isHovered ? 0.7f : 0.35f;

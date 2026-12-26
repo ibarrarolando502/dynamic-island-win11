@@ -13,6 +13,16 @@ public sealed record Update(Version Version, string Hash, string Notes)
 {
     const string VersionWord = "version ", HashWord = "sha256 ", SignatureWord = "signature ";
 
+    /// <summary>
+    /// Что нового, на языке острова. Английский текст стоит в описании после русского, отдельной строкой с пометкой «en:». Если его нет, годится и русский: у прежних выпусков он единственный.
+    /// </summary>
+    public static string InTongue(string notes)
+    {
+        const string mark = "en: ";
+        string[] lines = notes.Split('\n'), english = [.. lines.Where(line => line.StartsWith(mark, StringComparison.Ordinal)).Select(line => line[mark.Length..])], russian = [.. lines.Where(line => !line.StartsWith(mark, StringComparison.Ordinal))];
+        return string.Join('\n', IsEnglish && english.Length > 0 || russian.Length == 0 ? english : russian).Trim();
+    }
+
     /// <param name="publicKey">Открытая часть ключа, SubjectPublicKeyInfo; кривая P-256.</param>
     /// <returns>null, если описание повреждено или подписано не тем ключом.</returns>
     public static Update? Read(string text, ReadOnlySpan<byte> publicKey)

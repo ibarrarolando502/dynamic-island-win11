@@ -48,22 +48,22 @@ sealed class TipsCard : Card
         (_keys, _notifications, _close) = (keys, notifications, close);
         _tips =
         [
-            new("Это остров", "Он живёт у верхнего края экрана и показывает время, музыку, таймер и напоминания. Задержите на нём курсор, и он раскроется.", 32, DrawStates),
-            new("Всё открывают клавиши", $"{DescribeKeys()} То же сочетание ещё раз закрывает карточку.", 68, DrawKeys),
-            new("Календарь понимает слова", "Откройте его и просто напечатайте, что и когда. Никаких полей заполнять не нужно.", EventChip.Height, DrawPhrase),
-            new("Файлы можно оставить здесь", "Перетащите их на остров, а потом тяните куда нужно. Лягут они справа: задержите там курсор, и откроются все. Правый щелчок сложит файл в архив или превратит в другой формат.", 60, DrawFiles),
-            new("Уведомления тоже здесь", "Остров покажет их вместо окошек Windows. Читает он их сам и никуда не отправляет, а историю за неделю хранит зашифрованной.", 52, DrawNotification),
-            new("Настройки у часов", "Щелчок по этому значку открывает их, а правый\u00A0щелчок\u00A0— меню: там же выход и эти подсказки."
-                + (Setup.Updates.IsPossible ? " Новые версии остров ставит сам, в настройках это можно выключить." : ""), 40, DrawTray),
+            new(L("Это остров", "This is the island"), L("Он живёт у верхнего края экрана и показывает время, музыку, таймер и напоминания. Задержите на нём курсор, и он раскроется.", "It lives at the top of the screen and shows the time, music, a timer and reminders. Rest the pointer on it and it opens."), 32, DrawStates),
+            new(L("Всё открывают клавиши", "Keys open everything"), L($"{DescribeKeys()} То же сочетание ещё раз закрывает карточку.", $"{DescribeKeys()} The same shortcut closes the card."), 68, DrawKeys),
+            new(L("Календарь понимает слова", "The calendar understands words"), L("Откройте его и просто напечатайте, что и когда. Никаких полей заполнять не нужно.", "Open it and just type what and when. There are no fields to fill in."), EventChip.Height, DrawPhrase),
+            new(L("Файлы можно оставить здесь", "Leave your files here"), L("Перетащите их на остров, а потом тяните куда нужно. Лягут они справа: задержите там курсор, и откроются все. Правый щелчок сложит файл в архив или превратит в другой формат.", "Drag them onto the island, then out to wherever you need. They sit on the right: rest the pointer there to see them all. Right-click zips a file or converts it to another format."), 60, DrawFiles),
+            new(L("Уведомления тоже здесь", "Notifications are here too"), L("Остров покажет их вместо окошек Windows. Читает он их сам и никуда не отправляет, а историю за неделю хранит зашифрованной.", "The island shows them instead of Windows pop-ups. It never sends them anywhere and keeps a week of history encrypted."), 52, DrawNotification),
+            new(L("Настройки у часов", "Settings are by the clock"), L("Щелчок по этому значку открывает их, а правый\u00A0щелчок\u00A0— меню: там же выход и эти подсказки.", "Click this icon to open them, right-click it for the menu: Quit and these tips are there too.")
+                + (Setup.Updates.IsPossible ? L(" Новые версии остров ставит сам, в настройках это можно выключить.", " New versions install themselves, you can turn that off in the settings.") : ""), 40, DrawTray),
         ];
         _pages = new ContainerVisual?[_tips.Length];
         _tops = [.. _tips.Select(tip => MathF.Round(TextTop + HeightOf(tip.Text) + PictureGap + tip.PictureHeight + BarGap))];
 
         _bar = painter.Compositor.CreateContainerVisual();
         Add(_bar);
-        _skip = Word("Пропустить", isRight: false, close, Palette.Quiet);
-        _next = Word("Дальше", isRight: true, Next);
-        _done = Word("Готово", isRight: true, close);
+        _skip = Word(L("Пропустить", "Skip"), isRight: false, close, Palette.Quiet);
+        _next = Word(L("Дальше", "Next"), isRight: true, Next);
+        _done = Word(L("Готово", "Done"), isRight: true, close);
         _dots = new CompositionColorBrush[_tips.Length];
         for (int i = 0; i < _dots.Length; i++)
         {
@@ -73,7 +73,7 @@ sealed class TipsCard : Card
         }
         const float enableWidth = 104, enableHeight = 36;
         _enable = Register(new Button(painter, new(Width - Side - enableWidth, _tops[NotificationsStep] - BarGap - (52 + enableHeight) / 2), new(enableWidth, enableHeight), TextStyle.Strong, ButtonLook.Main, enable));
-        _enable.Set("Включить");
+        _enable.Set(L("Включить", "Turn on"));
         _enable.Show(false);
         Arrange();
 
@@ -163,7 +163,7 @@ sealed class TipsCard : Card
         _done.Show(isLast);
         bool isOn = _notifications.Access == NotificationAccess.Granted;
         _enable.Show(_step == NotificationsStep && !isOn);
-        _enabled?.Set(isOn ? "Включены" : "", Palette.Quiet);
+        _enabled?.Set(isOn ? L("Включены", "On") : "", Palette.Quiet);
         for (int i = 0; i < _dots.Length; i++)
         {
             var color = i == _step ? Palette.Ink : Palette.White(0.2);
@@ -241,50 +241,50 @@ sealed class TipsCard : Card
         }
     }
 
-    static readonly (IslandAction Action, string Name)[] s_cards = [(IslandAction.Player, "Плеер"), (IslandAction.Calendar, "Календарь"), (IslandAction.Timer, "Таймер"), (IslandAction.Files, "Файлы"), (IslandAction.Notifications, "Уведомления")];
+    readonly (IslandAction Action, string Name)[] _cards = [(IslandAction.Player, L("Плеер", "Player")), (IslandAction.Calendar, L("Календарь", "Calendar")), (IslandAction.Timer, L("Таймер", "Timer")), (IslandAction.Files, L("Файлы", "Files")), (IslandAction.Notifications, L("Уведомления", "Notifications"))];
 
     /// <summary>«Ctrl + Alt и буква». Клавиши могли и поменять, тогда общего у них может не быть.</summary>
     string DescribeKeys()
     {
-        var combos = s_cards.Select(card => _keys[card.Action]).ToArray();
+        var combos = _cards.Select(card => _keys[card.Action]).ToArray();
         return combos.All(combo => combo is { } its && its.Modifiers == combos[0]!.Value.Modifiers)
-            ? $"{string.Join(" + ", combos[0]!.Value.Labels.SkipLast(1))} и буква."
-            : "У каждой карточки своё сочетание, все они есть в настройках.";
+            ? $"{string.Join(" + ", combos[0]!.Value.Labels.SkipLast(1))} {L("и буква", "and a letter")}."
+            : L("У каждой карточки своё сочетание, все они есть в настройках.", "Each card has its own shortcut, they are all in the settings.");
     }
 
-    /// <summary>Пять клавиш в тех же пяти столбцах, что и кнопки плеера.</summary>
+    /// <summary>Пять клавиш. Крайние подписи не заходят на поля.</summary>
     void DrawKeys(ContainerVisual picture)
     {
-        const float cap = 44, step = (Room - 60) / 4;
-        for (int i = 0; i < s_cards.Length; i++)
+        const float cap = 44, edge = 42, step = (Room - 2 * edge) / 4;
+        for (int i = 0; i < _cards.Length; i++)
         {
-            float middle = 30 + i * step;
-            string label = _keys[s_cards[i].Action]?.Labels[^1] ?? "—";
+            float middle = edge + i * step;
+            string label = _keys[_cards[i].Action]?.Labels[^1] ?? "—";
             Plate(picture, new(middle - cap / 2, 0), new(cap), 11, Paint(Palette.Fill));
             Put(picture, label.Length == 1 ? TextStyle.Title : TextStyle.Small, label, Palette.Ink, new(middle - cap / 2, -1), new(cap), TextAlignment.Center);
-            Put(picture, TextStyle.Caption, s_cards[i].Name, Palette.Quiet, new(middle - 46, cap + 6), new(92, 18), TextAlignment.Center);
+            Put(picture, TextStyle.Caption, _cards[i].Name, Palette.Quiet, new(middle - 46, cap + 6), new(92, 18), TextAlignment.Center);
         }
     }
 
     /// <summary>Слева то, что печатают, справа то, что из этого выходит.</summary>
     void DrawPhrase(ContainerVisual picture)
     {
-        const string when = "завтра в 10", what = " к врачу";
-        const float height = EventChip.Height, markHeight = 24, chipWidth = 176;
+        string when = L("завтра в 10", "tomorrow at 10"), what = L(" к врачу", " doctor");
+        const float height = EventChip.Height, markHeight = 24, chipWidth = 184;
         float length = Painter.Measure(when, TextStyle.Body);
         Plate(picture, new(-4, (height - markHeight) / 2), new(length + 8, markHeight), 7, Paint(Palette.Red.Dim(0.3)));
         Put(picture, TextStyle.Body, when + what, Palette.Ink, new(0, 0), new(170, height));
-        Put(picture, TextStyle.Icon(11), Icons.Right, Palette.Quiet, new(Room - chipWidth - 30, 0), new(16, height), TextAlignment.Center);
+        Put(picture, TextStyle.Icon(11), Icons.Right, Palette.Quiet, new((Painter.Measure(when + what, TextStyle.Body) + Room - chipWidth - 16) / 2, 0), new(16, height), TextAlignment.Center);
         var chip = new EventChip(Painter, new(Room - chipWidth, 0), chipWidth, _ => { }, _ => { });
         var start = new DateTime(2000, 1, 1, 10, 0, 0);
-        chip.Set(new CalendarEvent("К врачу", "", start, start.AddHours(1), IsAllDay: false), $"Завтра, {WindowsLook.Time(start)}–{WindowsLook.Time(start.AddHours(1))}", ChipLook.Usual, isHovered: false);
+        chip.Set(new CalendarEvent(L("К врачу", "Doctor"), "", start, start.AddHours(1), IsAllDay: false), $"{L("Завтра", "Tomorrow")}, {WindowsLook.Time(start)}–{WindowsLook.Time(start.AddHours(1))}", ChipLook.Usual, isHovered: false);
         picture.Children.InsertAtTop(chip.Visual);
     }
 
     /// <summary>Что угодно: снимок, документ, песня, папка.</summary>
     void DrawFiles(ContainerVisual picture)
     {
-        const float size = 60, step = size + 17;
+        const float size = 60, step = size + 17; // как на карточке файлов, только мельче
         var sky = Painter.Compositor.CreateLinearGradientBrush();
         (sky.StartPoint, sky.EndPoint) = (new(0, 0), new(0.4f, 1));
         sky.ColorStops.Add(Painter.Compositor.CreateColorGradientStop(0, Color.FromArgb(255, 0x2F, 0x6F, 0xB8)));
@@ -306,8 +306,8 @@ sealed class TipsCard : Card
         Plate(picture, default, new(width, height), 20, Paint(Palette.Fill));
         Plate(picture, new(10, 10), new(icon), 8, Paint(Color.FromArgb(255, 0x2B, 0x9B, 0xF0)));
         Put(picture, TextStyle.Icon(15), Icons.Chat, Palette.Ink, new(10, 10), new(icon), TextAlignment.Center);
-        Put(picture, TextStyle.Strong, "Анна", Palette.Ink, new(10 + icon + 11, 7), new(180, 20));
-        Put(picture, TextStyle.Caption, "Буду через десять минут", Palette.Quiet, new(10 + icon + 11, 25), new(190, 18));
+        Put(picture, TextStyle.Strong, L("Анна", "Anna"), Palette.Ink, new(10 + icon + 11, 7), new(180, 20));
+        Put(picture, TextStyle.Caption, L("Буду через десять минут", "I'll be there in ten minutes"), Palette.Quiet, new(10 + icon + 11, 25), new(190, 18));
         _enabled = new(Painter, TextStyle.Body, new(Room - 110, (height - 20) / 2), new(110, 20), TextAlignment.Right);
         picture.Children.InsertAtTop(_enabled.Visual);
     }

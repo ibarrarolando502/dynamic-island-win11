@@ -95,7 +95,7 @@ sealed class CountriesPage : PreferencePage
             // Сначала те, что так начинаются: «ита» — это Италия, а не Мавритания.
             .OrderBy(country => text.Length > 0 && !Plain(country.Name).StartsWith(text, StringComparison.Ordinal))
             .Select(country => country with { IsCurrent = country.Code == chosen }).ToList();
-        if (text.Length == 0) found.Insert(0, new(null, $"{WindowsLook.CountryName(WindowsLook.Country)}, как в Windows", chosen is null, false));
+        if (text.Length == 0) found.Insert(0, new(null, L($"{WindowsLook.CountryName(WindowsLook.Country)}, как в Windows", $"{WindowsLook.CountryName(WindowsLook.Country)}, same as Windows"), chosen is null, false));
         return found;
     }
 
@@ -144,12 +144,12 @@ sealed class CountriesPage : PreferencePage
             _back.Size = new(Room, Math.Max(1, count) * RowHeight);
             _window.Clip = Painter.Compositor.CreateRectangleClip(Side, ListTop, Side + Room, ListTop + _back.Size.Y, new(RowGroup.Radius), new(RowGroup.Radius), new(RowGroup.Radius), new(RowGroup.Radius));
             for (int i = 0; i < _lines.Length; i++) _lines[i].IsVisible = i + 1 < count;
-            _nothing.Set(count > 0 ? "" : "Такой страны нет", Tones.Quiet);
+            _nothing.Set(count > 0 ? "" : L("Такой страны нет", "No such country"), Tones.Quiet);
         }
         for (int i = 0; i < _found.Count; i++)
             if (_found[i].IsMarked != (i == _marked)) _found[i] = _found[i] with { IsMarked = i == _marked };
         _list.Update(_found, Hovered);
-        return _field.Update(now, "Найти страну", []);
+        return _field.Update(now, L("Найти страну", "Find a country"), []);
     }
 
     sealed class CountryCell : Cell<Country>

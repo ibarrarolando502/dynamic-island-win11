@@ -65,6 +65,8 @@ public sealed partial class EventPhrase
 
     readonly PhraseText _words;
     List<Match> _found = [];
+    /// <summary>См. <see cref="EnglishPhrase.IsTask"/>.</summary>
+    bool IsTask { get; init; }
     bool _isMoscow; // часы названы по Москве
     readonly DateTime _instant, _now, _today; // до секунды, до минуты и до дня
     DateTime? _day;
@@ -76,11 +78,19 @@ public sealed partial class EventPhrase
         (_now, _today, _day) = (_instant.AddSeconds(-_instant.Second), now.Date, day?.Date);
     }
 
+    /// <summary>В английской фразе «1/5» — пятое января, как в США, а не первое мая.</summary>
+    public static bool IsMonthFirst { get => EnglishPhrase.IsMonthFirst; set => EnglishPhrase.IsMonthFirst = value; }
+    /// <summary>В английской фразе «6:30» бывает и вечером: в регионе пишут 6:30 PM, а не 18:30.</summary>
+    public static bool IsTwelveHour { get => EnglishPhrase.IsTwelveHour; set => EnglishPhrase.IsTwelveHour = value; }
+
     /// <param name="now">Местное время.</param>
     /// <param name="day">День, выбранный в календаре: он подразумевается, если во фразе другого нет.</param>
     /// <param name="toLocal">Переводит всемирное время в местное: часы бывают названы по Москве.</param>
     /// <returns>null, если во фразе не сказано когда.</returns>
-    public static EventPlan? Parse(string text, DateTime now, DateTime? day, Func<DateTime, DateTime> toLocal)
+    public static EventPlan? Parse(string text, DateTime now, DateTime? day, Func<DateTime, DateTime> toLocal) =>
+        EnglishPhrase.Read(text, now.Date) is { } english ? ParseRussian(english.Text, now, day, toLocal) is { } plan ? plan with { Title = english.Restore(plan.Title), Marks = english.Back(plan.Marks) } : null : ParseRussian(text, now, day, toLocal);
+
+    static EventPlan? ParseRussian(string text, DateTime now, DateTime? day, Func<DateTime, DateTime> toLocal)
     {
         var phrase = new EventPhrase(text, now, day);
         var plan = phrase.Plan();
@@ -125,6 +135,12 @@ public sealed partial class EventPhrase
         Match? Read(int i, Match? before)
         {
             if (before is null && _words.Is(i, "вт", "пт") && _words[i - 1].Number >= 0) return null; // «лампочка 60 Вт», «шрифт 14 пт»
+            // «Каждый день в 8, кроме воскресенья»: исключение стоит и после часов.
+            if (found.FindIndex(match => match.Kind == Kind.Rule) is >= 0 and var at && ReadExcept(i, found[at].Rule) is var (rest, to))
+            {
+                found[at] = found[at] with { Rule = rest };
+                return new(Kind.Not, i, to);
+            }
             bool isAfterDay = before is { Kind: Kind.Day or Kind.Rule };
             return ReadLead(i, hasClock: found.Exists(match => match.Kind == Kind.Clock)) ?? ReadRule(i) ?? ReadDays(i) ?? ReadHours(i, isAfterDay) ?? ReadAfter(i) ?? ReadDay(i)
                 ?? ReadLength(i, before) ?? ReadClock(i, isAfterDay) ?? ReadPart(i, isAfterDay) ?? ReadZone(i, before is { Kind: Kind.Clock })
@@ -243,6 +259,12 @@ public sealed partial class EventPhrase
             used.Add(week);
             return inside.Name is { } name ? inside with { Date = week.Week!.Value.AddDays(IndexOf(name)), Name = null } : inside;
         }
+        // «Во вторник и четверг на следующей неделе»
+        if (days.Find(match => match.Week is not null) is { } later && days.Find(match => match.Rule is not null) is { } several)
+        {
+            used.Add(later);
+            return several with { Date = later.Week!.Value };
+        }
         return days.Where(match => match.Date != default).MaxBy(match => match.Weight);
     }
 
@@ -254,6 +276,9 @@ public sealed partial class EventPhrase
         bool IsBreak(int i) => _words.IsMark(i) || _words.Is(i, "и", "а", "но", "потом", "затем");
         return between.All(IsBreak) || !between.Any(IsBreak);
     }
+
+    /// <summary>Часть дня стоит перед часами или сразу за ними, пусть и через другие слова о времени: «в 8:30 завтра вечером».</summary>
+    bool IsBeside(Match part, Match clock) => part.From < clock.From || Enumerable.Range(clock.To, Math.Max(0, part.From - clock.To)).All(i => _found.Exists(match => match.From <= i && i < match.To));
 
     /// <summary>Бывают ли такие часы в этой части дня: «вечером ужин, в 8», но не «с утра врач, в 3 созвон».</summary>
     static bool Fits(Clock clock, Half part)
@@ -267,6 +292,7 @@ public sealed partial class EventPhrase
     static bool IsAnniversary(string title)
     {
         string plain = $" {string.Concat(title.ToLowerInvariant().Replace('ё', 'е').Select(letter => char.IsLetterOrDigit(letter) ? letter : ' '))} ";
+        if ((plain.EndsWith(" birthday ", StringComparison.Ordinal) || plain.EndsWith(" bday ", StringComparison.Ordinal) || plain.EndsWith(" anniversary ", StringComparison.Ordinal) || plain.Contains(" birthday of ", StringComparison.Ordinal)) && !plain.Contains(" for ", StringComparison.Ordinal)) return true; // по-английски он в конце: «Anna's birthday», а «birthday party» — раз
         foreach (string name in PhraseWords.Anniversaries)
         {
             if (plain.IndexOf($" {name} ", StringComparison.Ordinal) is not (>= 0 and var at)) continue;
@@ -286,6 +312,8 @@ public sealed partial class EventPhrase
         var half = clock is null ? Half.Exact
             : time is { Half: Half.Exact or Half.Short, Minute: >= 4 * Hour and < 9 * Hour } && clock.Until is null && isEvening ? Half.Evening
             : time.Half == Half.Short ? part?.Clock.Half ?? (_words.Has(PhraseWords.Nightly) ? Half.Exact : Half.Day)
+            // «Завтра вечером в 7:30»: минуты минутами, а половина суток сказана. Но «завтра в 9:30 врач вечером кино» — это два дела.
+            : time.Half == Half.Exact && time.Minute < 12 * Hour && part is not null && IsBeside(part, clock!) && !Fits(time, part.Clock.Half) && Fits(time with { Minute = time.Minute + 12 * Hour }, part.Clock.Half) ? part.Clock.Half
             : time.Half != Half.Bare ? time.Half
             : part?.Clock.Half ?? Guess(clock, time.Minute / Hour);
         bool isDayGiven = day is not null || (_day is not null && _day != _today);
@@ -328,7 +356,9 @@ public sealed partial class EventPhrase
     Half Guess(Match clock, int hour)
     {
         bool Has(string[] stems) => !_words.Has(PhraseWords.Errands) && Enumerable.Range(0, _words.Count).Any(i => _words.Starts(i, stems) && IsTogether(i, i + 1, clock));
-        return hour is >= 4 and <= 7 && Has(PhraseWords.Morning) || hour is 6 or 7 && IsGoingToWork() ? Half.Morning
+        // «Работа с 7 до 4»: конец раньше начала, значит, с утра и за полдень. А «вечеринка с 7 до 2» и «ночная смена с 7 до 4» — с вечера.
+        bool isOverNoon = hour is >= 5 and <= 7 && clock.Until is { Half: Half.Bare } until && until.Minute % (12 * Hour) <= clock.Clock.Minute && !_words.Has(PhraseWords.Evening) && !_words.Has(["ночн"]);
+        return hour is >= 4 and <= 7 && Has(PhraseWords.Morning) || hour is 6 or 7 && IsGoingToWork() || isOverNoon ? Half.Morning
             : hour is >= 8 and <= 10 && Has(hour == 10 ? PhraseWords.Late : PhraseWords.Evening) ? Half.Evening
             : Half.Bare;
     }

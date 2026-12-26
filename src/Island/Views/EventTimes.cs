@@ -10,12 +10,12 @@ static class EventTimes
     public static (string Main, string Detail) Coming(CalendarEvent item, bool isRunning, DateTime now)
     {
         var day = item.Start.Date > now.Date ? item.Start.Date : now.Date;
-        string when = isRunning ? "Сейчас" : (day - now.Date).Days switch { 0 => "Сегодня", 1 => "Завтра", _ => WindowsLook.Date(day, isShort: true) };
+        string when = isRunning ? L("Сейчас", "Now") : (day - now.Date).Days switch { 0 => L("Сегодня", "Today"), 1 => L("Завтра", "Tomorrow"), _ => WindowsLook.Date(day, isShort: true) };
         var lastDay = item.End > item.Start ? item.End.AddTicks(-1).Date : item.Start.Date;
         string lastDate = WindowsLook.Day(lastDay);
-        if (item.IsAllDay) return (when, lastDay > item.Start.Date ? $"до {lastDate}" : "весь день");
+        if (item.IsAllDay) return (when, lastDay > item.Start.Date ? L($"до {lastDate}", $"until {lastDate}") : L("весь день", "all day"));
         // Ночь считается продолжением дня, а у более долгих событий важнее дата.
-        if (IsLong(item)) return (when, isRunning ? $"до {lastDate}" : $"{WindowsLook.Time(item.Start)}–{lastDate}");
+        if (IsLong(item)) return (when, isRunning ? L($"до {lastDate}", $"until {lastDate}") : $"{WindowsLook.Time(item.Start)}–{lastDate}");
         return (Hours(item.Start, item.End), when);
     }
 
@@ -25,8 +25,8 @@ static class EventTimes
         if (!item.IsAllDay && !IsLong(item) && item.Start >= day) return (Hours(item.Start, item.End), "");
         var lastDay = item.End > item.Start ? item.End.AddTicks(-1).Date : item.Start.Date;
         bool isNight = !item.IsAllDay && !IsLong(item); // ночь считается продолжением дня
-        string until = lastDay > day && !isNight ? $"до {WindowsLook.Day(lastDay)}" : item.IsAllDay || item.End <= item.Start ? "" : $"до {WindowsLook.Time(item.End)}";
-        return (item.IsAllDay || item.Start <= day && item.End >= day.AddDays(1) ? "Весь день" : item.Start < day ? "С полуночи" : WindowsLook.Time(item.Start), until);
+        string until = lastDay > day && !isNight ? L($"до {WindowsLook.Day(lastDay)}", $"until {WindowsLook.Day(lastDay)}") : item.IsAllDay || item.End <= item.Start ? "" : L($"до {WindowsLook.Time(item.End)}", $"until {WindowsLook.Time(item.End)}");
+        return (item.IsAllDay || item.Start <= day && item.End >= day.AddDays(1) ? L("Весь день", "All day") : item.Start < day ? L("С полуночи", "From midnight") : WindowsLook.Time(item.Start), until);
     }
 
     /// <summary>То же одной фразой: «Сегодня 15:58–16:28», «Завтра весь день».</summary>

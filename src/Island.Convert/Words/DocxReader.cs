@@ -31,9 +31,9 @@ public sealed class DocxReader : IDisposable
     public DocxReader(Stream stream)
     {
         try { _zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true); }
-        catch (InvalidDataException e) { throw new WorkException("это не документ Word или он защищён паролем", e); }
+        catch (InvalidDataException e) { throw new WorkException(L("это не документ Word или он защищён паролем", "this is not a Word document or it has a password"), e); }
         _main = _part = Relations("").Values.FirstOrDefault(its => its.Target.StartsWith("word/") && its.Target.EndsWith(".xml") && its.Target.Contains("document")).Target ?? "word/document.xml";
-        _body = Load(_main).Child("body") ?? throw new WorkException("это не документ Word");
+        _body = Load(_main).Child("body") ?? throw new WorkException(L("это не документ Word", "this is not a Word document"));
 
         var styles = Load(FolderOf(_main) + "styles.xml");
         _runDefaults = styles.Child("docDefaults").Child("rPrDefault").Child("rPr");
@@ -61,7 +61,7 @@ public sealed class DocxReader : IDisposable
         if (_zip.GetEntry(path) is not { } entry) return null;
         using var xml = XmlReader.Create(entry.Open(), new() { DtdProcessing = DtdProcessing.Prohibit, CloseInput = true });
         try { return XDocument.Load(xml, LoadOptions.PreserveWhitespace).Root; }
-        catch (XmlException e) { throw new WorkException("документ повреждён", e); }
+        catch (XmlException e) { throw new WorkException(L("документ повреждён", "the document is damaged"), e); }
     }
 
     Dictionary<string, (string Target, bool IsExternal)> Relations(string part)

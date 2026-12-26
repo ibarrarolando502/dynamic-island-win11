@@ -75,7 +75,7 @@ sealed class SetupView
         place.Children.InsertAtTop(root);
         Visual.Children.InsertAtTop(place);
         _clock = new RestView(painter, null);
-        _progress = new JobView(painter, () => (work.IsRemoving ? "Удаляю" : work.Installed is null ? "Устанавливаю" : "Обновляю", work.Progress));
+        _progress = new JobView(painter, () => (work.IsRemoving ? L("Удаляю", "Removing") : work.Installed is null ? L("Устанавливаю", "Installing") : L("Обновляю", "Updating"), work.Progress));
         _stage = new(painter, root, _clock);
 
         TextLabel Label(TextStyle style, float x, float y, float width, float height, TextAlignment alignment)
@@ -92,19 +92,19 @@ sealed class SetupView
     public double Update(double now)
     {
         bool isUpdate = _work.Installed is not null, isDone = _work.Stage == SetupStage.Done, isFailed = _work.Stage == SetupStage.Failed;
-        _title.Set(_work.IsRemoving ? isDone ? "Острова больше нет" : "Удалить остров?" : isDone ? isUpdate ? "Остров обновлён" : "Остров установлен" : Program.Title, Palette.Ink);
+        _title.Set(_work.IsRemoving ? isDone ? L("Острова больше нет", "The island is gone") : L("Удалить остров?", "Remove the island?") : isDone ? isUpdate ? L("Остров обновлён", "The island is updated") : L("Остров установлен", "The island is installed") : Program.Title, Palette.Ink);
         _about.Set((_work.IsRemoving, isDone) switch
         {
             _ when isFailed => _work.Problem,
-            (true, true) => "Вернуть его можно тем же установщиком",
-            (true, false) => "Файлы, которые на нём лежали, останутся там, где и были",
-            (false, true) => "Он сейчас появится у верхнего края экрана",
-            _ when isUpdate => "Новая версия встанет на место прежней. События, файлы на острове и настройки сохранятся",
-            _ => "Музыка, календарь, таймер и файлы\nу верхнего края экрана",
+            (true, true) => L("Вернуть его можно тем же установщиком", "The same installer brings it back"),
+            (true, false) => L("Файлы, которые на нём лежали, останутся там, где и были", "The files that lay on it stay where they were"),
+            (false, true) => L("Он сейчас появится у верхнего края экрана", "It is about to appear at the top of the screen"),
+            _ when isUpdate => L("Новая версия встанет на место прежней. События, файлы на острове и настройки сохранятся", "The new version replaces the old one. Events, files on the island and settings are kept"),
+            _ => L("Музыка, календарь, таймер и файлы\nу верхнего края экрана", "Music, a calendar, a timer and files\nat the top of the screen"),
         }, isFailed ? Palette.Ink : Palette.Quiet);
         foreach (var (_, picture, option) in _rows) picture.Set(option.IsOn);
-        _button.Set(isFailed ? "Попробовать ещё раз" : _work.IsRemoving ? "Удалить" : isUpdate ? "Обновить" : "Установить");
-        _note.Set(_work.IsRemoving || _work.IsBusy ? "" : $"Права администратора не нужны, места займёт {Installer.Megabytes} МБ", Palette.Quiet);
+        _button.Set(isFailed ? L("Попробовать ещё раз", "Try again") : _work.IsRemoving ? L("Удалить", "Remove") : isUpdate ? L("Обновить", "Update") : L("Установить", "Install"));
+        _note.Set(_work.IsRemoving || _work.IsBusy ? "" : L($"Права администратора не нужны, места займёт {Installer.Megabytes} МБ", $"No administrator rights needed, takes {Installer.Megabytes} MB"), Palette.Quiet);
         if (_isBusy != _work.IsBusy)
         {
             _isBusy = _work.IsBusy;
@@ -116,7 +116,7 @@ sealed class SetupView
         {
             SetupStage.Asking => _clock,
             SetupStage.Working => _progress,
-            _ => _result ??= isDone ? new SetupResult(_painter, Icons.Check, "Готово") : new SetupResult(_painter, Icons.Failed, "Не получилось"),
+            _ => _result ??= isDone ? new SetupResult(_painter, Icons.Check, L("Готово", "Done")) : new SetupResult(_painter, Icons.Failed, L("Не получилось", "It didn't work")),
         };
         if (_work.Stage is SetupStage.Working) _result = null; // в прошлый раз могло и не выйти
         double next = view.Update(now);

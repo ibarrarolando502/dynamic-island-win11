@@ -196,6 +196,21 @@ internal static unsafe class CoreAudio
     }
 
     public static void Release(object? wrapper) => ((ComObject?)wrapper)?.FinalRelease();
+
+    extension(IMMDevice device)
+    {
+        /// <summary>Имя, под которым Windows знает само устройство; пусто, если оно как раз пропало.</summary>
+        public string Id
+        {
+            get
+            {
+                if (device.GetId(out nint text) < 0) return "";
+                string id = new((char*)text);
+                PInvoke.CoTaskMemFree((void*)text);
+                return id;
+            }
+        }
+    }
 }
 
 /// <summary>Гнездо, в которое воткнуто устройство. Знает о нём драйвер, а дорога к нему идёт через описание самой звуковой карты.</summary>

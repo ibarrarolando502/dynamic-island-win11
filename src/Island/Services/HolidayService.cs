@@ -17,7 +17,7 @@ internal sealed class HolidayService(AppSettings settings) : IHolidayService
     static readonly string s_folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Program.Name);
 
     HolidayBook? _book;
-    string? _loaded; // страна, о которой уже спрашивали диск
+    string? _loaded; // файл страны, о котором уже спрашивали диск: у каждого языка он свой
     DateTime _askedAt; // всемирное время последней попытки загрузить
     bool _isBusy, _isFailed;
 
@@ -65,21 +65,22 @@ internal sealed class HolidayService(AppSettings settings) : IHolidayService
         _isBusy = true;
         while (true)
         {
-            string? country = IsEnabled && Country is var its && HolidayCountries.IsKnown(its) ? its : null;
-            if (country != _loaded)
+            string? country = IsEnabled && Country is var its && HolidayCountries.IsKnown(its) ? its : null, file = country is null ? null : country + L("", "-en");
+            if (file != _loaded)
             {
                 // Сменили регион в Windows или страну в настройках: прежние праздники исчезают сразу, даже если новые ещё не пришли.
-                (_loaded, _isFailed, _askedAt) = (country, false, default);
+                (_loaded, _isFailed, _askedAt) = (file, false, default);
                 Show(null);
                 if (country is null) break;
-                var saved = await Task.Run(() => Read(country));
+                var saved = await Task.Run(() => Read(country, file!));
                 if (saved is not null) Show(saved);
                 continue; // за это время выбрать могли и другую
             }
             if (country is null || _book?.IsStale(WindowsLook.Now) == false || (DateTime.UtcNow - _askedAt).Duration() < RetryDelay) break;
             _askedAt = DateTime.UtcNow;
-            var fresh = await Task.Run(() => Download(country));
-            if (country != _loaded) continue;
+            var fresh = await Task.Run(() => Download(country, file!));
+            if (file != country + L("", "-en")) continue; // пока загружали, сменили язык
+            if (file != _loaded) continue;
             _isFailed = fresh is null;
             if (fresh is not null) Show(fresh);
             else if (_book is null) Changed?.Invoke(); // страница настроек объяснит, почему праздников нет
@@ -96,33 +97,34 @@ internal sealed class HolidayService(AppSettings settings) : IHolidayService
 
     // ---- Фон ----
 
-    static string PathOf(string country) => Path.Combine(s_folder, $"holidays-{country}.txt");
+    static string PathOf(string file) => Path.Combine(s_folder, $"holidays-{file}.txt");
 
-    static HolidayBook? Read(string country)
+    static HolidayBook? Read(string country, string file)
     {
-        try { return HolidayBook.Read(File.ReadAllText(PathOf(country))) is { } book && book.Country == country ? book : null; }
+        try { return HolidayBook.Read(File.ReadAllText(PathOf(file))) is { } book && book.Country == country ? book : null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; } // ещё не загружали или файл занят
     }
 
-    static HolidayBook? Download(string country)
+    static HolidayBook? Download(string country, string file)
     {
         try
         {
+            bool wasEnglish = IsEnglish;
             using var answer = new HttpGet(HolidayCountries.LinkFor(country), "Accept: text/calendar\r\n");
-            if (answer.Status != 200 || HolidayBook.Parse(answer.Read, country, WindowsLook.Now) is not { } book) return null;
-            Write(book);
+            if (answer.Status != 200 || HolidayBook.Parse(answer.Read, country, WindowsLook.Now) is not { } book || IsEnglish != wasEnglish) return null; // язык сменили посреди загрузки: в файле одного языка оказались бы названия другого
+            Write(book, file);
             return book;
         }
         catch (Exception e) when (e is IOException or InvalidDataException) { return null; } // связь оборвалась; прежние праздники остаются
     }
 
     /// <summary>Не записалось — не беда: до перезапуска праздники в памяти, а потом загрузятся снова.</summary>
-    static void Write(HolidayBook book)
+    static void Write(HolidayBook book, string file)
     {
         try
         {
             Directory.CreateDirectory(s_folder);
-            string path = PathOf(book.Country), fresh = path + ".new";
+            string path = PathOf(file), fresh = path + ".new";
             File.WriteAllText(fresh, book.Write());
             File.Move(fresh, path, overwrite: true); // если питание пропадёт посреди записи, останется прежний файл
         }

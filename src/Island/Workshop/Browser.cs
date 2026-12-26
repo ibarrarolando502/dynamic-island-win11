@@ -36,14 +36,14 @@ static class Browser
 
     static void Run(Func<string, string> page, string target)
     {
-        string browser = Find() ?? throw new WorkException("для печати в PDF нужен браузер Edge или Chrome");
+        string browser = Find() ?? throw new WorkException(L("для печати в PDF нужен браузер Edge или Chrome", "printing to PDF needs Edge or Chrome"));
         string folder = Directory.CreateTempSubdirectory("DynamicIsland-").FullName;
         try
         {
             var start = new ProcessStartInfo(browser) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
             foreach (string argument in (ReadOnlySpan<string>)["--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking",
                 $"--user-data-dir={Path.Combine(folder, "profile")}", "--no-pdf-header-footer", $"--print-to-pdf={target}", new Uri(page(folder)).AbsoluteUri]) start.ArgumentList.Add(argument);
-            using var process = Process.Start(start) ?? throw new WorkException("браузер не запустился");
+            using var process = Process.Start(start) ?? throw new WorkException(L("браузер не запустился", "the browser did not start"));
             // Каналы читаются до конца, иначе разговорчивый браузер застрял бы на полном.
             process.OutputDataReceived += (_, _) => { };
             process.ErrorDataReceived += (_, _) => { };
@@ -56,9 +56,9 @@ static class Browser
             {
                 process.Kill(entireProcessTree: true);
                 Job.Cancel.ThrowIfCancellationRequested();
-                throw new WorkException("браузер слишком долго не отвечал");
+                throw new WorkException(L("браузер слишком долго не отвечал", "the browser took too long to answer"));
             }
-            if (new FileInfo(target) is not { Exists: true, Length: > 0 }) throw new WorkException("браузер не смог напечатать страницу");
+            if (new FileInfo(target) is not { Exists: true, Length: > 0 }) throw new WorkException(L("браузер не смог напечатать страницу", "the browser could not print the page"));
         }
         finally { Clean(folder); }
     }

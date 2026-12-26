@@ -115,6 +115,33 @@ public class EventPhraseTests
     [InlineData("врач 14 янва завтра", "2026-12-25")] // а это уже не последнее слово
     public void Word_being_typed_is_recognized_ahead(string text, string expected) => Assert.Equal(Time(expected), Parse(text, s_now)?.Start);
 
+    /// <summary>Эти фразы стоят здесь, а не в таблице: от её длины зависит случайный выбор в <see cref="EventEditTests"/>.</summary>
+    [Theory]
+    [InlineData("плавать каждый день в 8 кроме субботы и воскресенья", "Плавать", "2026-12-25 08:00", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")]
+    [InlineData("зарядка каждый день в 7, кроме воскресенья", "Зарядка", "2026-12-25 07:00", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA")]
+    [InlineData("по будням в 9 планёрка кроме пятницы", "Планёрка", "2026-12-28 09:00", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH")]
+    [InlineData("каждый день в 8 таблетки, кроме пятницы, по 2 штуки", "Таблетки, по 2 штуки", "2026-12-26 08:00", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,SA,SU")]
+    [InlineData("завтра в 10 обсудить всё кроме пятницы", "Обсудить всё кроме пятницы", "2026-12-25 10:00", null)]
+    [InlineData("зарядка каждый день в 7 кроме выходных", "Зарядка", "2026-12-25 07:00", "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")]
+    [InlineData("йога во вторник и четверг на следующей неделе в 17:00", "Йога", "2026-12-29 17:00", "FREQ=WEEKLY;BYDAY=TU,TH;COUNT=2")]
+    public void Exception_may_stand_after_the_hours(string text, string title, string start, string? rule) =>
+        Assert.Equal((title, Time(start), rule), Parse(text, s_now) is { } plan ? (plan.Title, plan.Start, plan.Rule) : default);
+
+    /// <summary>Минуты не мешают слову «вечером», а «08:30» утром остаётся утром.</summary>
+    [Theory]
+    [InlineData("йога завтра вечером в 7:30", "2026-12-25 19:30")]
+    [InlineData("завтра вечером позвонить маме в 8:30", "2026-12-25 20:30")]
+    [InlineData("завтра утром созвон в 8:30", "2026-12-25 08:30")]
+    [InlineData("завтра ночью в 11:30 созвон", "2026-12-25 23:30")]
+    [InlineData("завтра вечером в 19:30 йога", "2026-12-25 19:30")]
+    [InlineData("завтра созвон с 8 часов 30 минут до 10", "2026-12-25 08:30")]
+    [InlineData("завтра в 9:30 врач вечером кино", "2026-12-25 09:30")] // это уже два дела
+    [InlineData("завтра в 8:30 отвезти машину вечером забрать", "2026-12-25 08:30")]
+    [InlineData("работа завтра с 7 до 4", "2026-12-25 07:00")]
+    [InlineData("вечеринка завтра с 7 до 2", "2026-12-25 19:00")]
+    [InlineData("концерт New Order завтра в 8", "2026-12-25 20:00")] // «order» — здесь не заказ
+    public void Part_of_the_day_counts_even_with_minutes(string text, string start) => Assert.Equal(Time(start), Parse(text, s_now)?.Start);
+
     [Theory]
     [InlineData("Послезавтра в 17:00 — встреча с коллегами", "Послезавтра|в 17:00")]
     [InlineData("напомни за час о встрече завтра в 15", "напомни за час|завтра|в 15")]

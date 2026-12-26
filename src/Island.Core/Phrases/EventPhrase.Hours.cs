@@ -93,6 +93,7 @@ public sealed partial class EventPhrase
         Clock clock;
         if (ReadMinutes(ref j, hour, isLoose: true, isIn) is { } exact) (clock, i) = (exact, SkipHourWord(j));
         else if (_words[i].Number >= 0 && ReadSpokenMinutes(j, hour, isWritten: true) is var (spoken, next)) (clock, i) = (spoken, next);
+        else if (IsHourWord(j) && ReadSpokenMinutes(j + 1, hour, isWritten: false) is var (full, after) && _words.Is(after - 1, "минут", "минуты")) (clock, i) = (full, after); // «с 8 часов 30 минут до 10»
         else (clock, i) = (new(hour * Hour), SkipHourWord(j));
         return Qualify(clock, ref i);
     }

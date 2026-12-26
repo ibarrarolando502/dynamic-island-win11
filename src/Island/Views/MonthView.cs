@@ -15,8 +15,8 @@ namespace Island.Views;
 /// </summary>
 sealed class MonthView : Control
 {
-    static readonly Vector2 s_cell = new(24), s_mark = new(23);
-    const float Header = 22, DotSize = 20, DotsAt = 21.5f;
+    static readonly Vector2 s_cell = new(31, 22), s_mark = new(21);
+    const float Header = 22, DotSize = 20, DotsAt = 19.6f;
     public static readonly Vector2 Dimensions = new(MonthGrid.Columns * s_cell.X, Header + MonthGrid.Rows * s_cell.Y);
     static readonly TextStyle s_day = TextStyle.Figures(14), s_dot = TextStyle.Body with { Size = DotSize };
 
@@ -64,7 +64,7 @@ sealed class MonthView : Control
         _ring.Opacity = 0;
         _container.Children.InsertAtTop(_ring);
         _shown = CreateLayer();
-        _lens = new(painter, s_cell, 19.5f, TextStyle.Figures(18)); // точка под числом остаётся на виду
+        _lens = new(painter, s_cell, 17.8f, TextStyle.Figures(18)); // точка под числом остаётся на виду
         _container.Children.InsertAtTop(_lens.Visual);
         Go(WindowsLook.Now, isAnimated: false);
     }

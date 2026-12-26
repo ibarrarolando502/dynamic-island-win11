@@ -157,7 +157,7 @@ static class Converter
         byte[] data;
         using (var file = Files.OpenRead(path))
         {
-            if (file.Length > 1_000_000_000) throw new WorkException("файл слишком велик");
+            if (file.Length > 1_000_000_000) throw new WorkException(L("файл слишком велик", "the file is too big"));
             data = new byte[file.Length];
             file.ReadExactly(data);
         }
@@ -188,7 +188,7 @@ static class Converter
         using var book = new XlsxReader(file);
         if (format == FileFormat.Pdf) return TablePage.Make(title, book.Sheets, WindowsLook.Culture) is var page ? Print(path, target => Browser.Print(page, target)) : "";
         var sheets = book.Sheets.Where(sheet => sheet.Rows.Any(row => row.Length > 0)).ToList();
-        if (sheets.Count == 0) throw new WorkException("таблица пуста");
+        if (sheets.Count == 0) throw new WorkException(L("таблица пуста", "the table is empty"));
         if (sheets.Count == 1) return Write(path, format, target => CsvWriter.Write(sheets[0].Rows, target, WindowsLook.Culture));
         using var draft = Draft.Create(FolderOf(path), title, isFolder: true);
         foreach (var sheet in sheets)
@@ -221,9 +221,9 @@ static class Converter
         var prepared = new MediaTranscoder().PrepareFileTranscodeAsync(source, target, profile).AsTask(Job.Cancel).GetAwaiter().GetResult();
         if (!prepared.CanTranscode) throw new WorkException(prepared.FailureReason switch
         {
-            TranscodeFailureReason.CodecNotFound => "в Windows нет кодека для этого файла",
-            TranscodeFailureReason.InvalidProfile => "Windows не смогла подобрать для него кодировщик",
-            _ => "Windows не умеет читать этот файл",
+            TranscodeFailureReason.CodecNotFound => L("в Windows нет кодека для этого файла", "Windows has no codec for this file"),
+            TranscodeFailureReason.InvalidProfile => L("Windows не смогла подобрать для него кодировщик", "Windows found no encoder for it"),
+            _ => L("Windows не умеет читать этот файл", "Windows cannot read this file"),
         });
         prepared.TranscodeAsync().AsTask(Job.Cancel, new Reporter(report)).GetAwaiter().GetResult();
         return draft.Finish();
