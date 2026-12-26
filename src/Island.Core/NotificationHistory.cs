@@ -30,8 +30,8 @@ public sealed class NotificationHistory
     /// </summary>
     public static bool IsSame(AppNotification a, AppNotification b) => a.Time == b.Time && a.AppId == b.AppId && a.Title == b.Title && (a.Id == b.Id || a.Id == 0 || b.Id == 0);
 
-    /// <summary>Программа повторила то же самое.</summary>
-    public static bool IsEcho(AppNotification a, AppNotification b) => a.AppId == b.AppId && a.Title == b.Title && a.Text == b.Text && (a.Time - b.Time).Duration() < Echo;
+    /// <summary>Программа повторила то же самое. А «Привет» от двух тёзок — это два сообщения.</summary>
+    public static bool IsEcho(AppNotification a, AppNotification b) => a.AppId == b.AppId && a.Title == b.Title && a.Text == b.Text && (a.Time - b.Time).Duration() < Echo && ToastChat.MayBeSame(a.Chat, b.Chat);
 
     /// <summary>Пишет тот же человек: новое сообщение продолжает прежнее.</summary>
     public static bool IsSameChat(AppNotification a, AppNotification b) =>
@@ -52,7 +52,7 @@ public sealed class NotificationHistory
         }
         var kept = new List<AppNotification>();
         foreach (var item in _items.Where(item => now - item.Time <= Age).OrderByDescending(item => item.Time))
-            if (kept.Count < Capacity && !kept.Exists(newer => IsEcho(newer, item))) kept.Add(item); // из повторов остаётся последний
+            if (kept.Count < Capacity && !kept.Exists(newer => IsEcho(newer, item) && newer.Chat.Length > 0 == item.Chat.Length > 0)) kept.Add(item); // из повторов остаётся последний. А чей чат ещё не узнали, тот, может быть, и не повтор: решится, когда узнают
         _items = kept;
         Share();
         return !_items.SequenceEqual(before);

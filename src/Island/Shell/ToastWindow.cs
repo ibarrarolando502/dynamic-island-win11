@@ -129,7 +129,8 @@ sealed unsafe class ToastWindow : IDisposable
     }
 
     /// <summary>С одним уведомлением разобрались. Окошко на всех одно, и ждать ответа в нём может ещё что-то.</summary>
-    public void CheckAgain() => _await.Due = Clock.Now + CheckDelay;
+    /// <param name="delay">Через сколько секунд проверить.</param>
+    public void CheckAgain(double delay = CheckDelay) => _await.Due = Clock.Now + delay;
 
     void Take(HWND window)
     {
@@ -277,7 +278,8 @@ sealed unsafe class ToastWindow : IDisposable
         return found;
     }
 
-    static bool IsShown(HWND window)
+    /// <summary>Не скрыто ли окно самой Windows: так она прячет уснувшие программы и то, что на другом рабочем столе.</summary>
+    public static bool IsShown(HWND window)
     {
         uint cloaked = 0;
         return PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(uint)).Succeeded && cloaked == 0;

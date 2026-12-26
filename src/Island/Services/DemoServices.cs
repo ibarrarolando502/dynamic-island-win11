@@ -66,7 +66,7 @@ static class DemoServices
             Set(new()
             {
                 Title = title, Artist = artist, Cover = accent == default ? null : new(Paint(from, to, CoverDecoder.Size), CoverDecoder.Size, accent),
-                IsPlaying = true, CanPlayPause = true, CanNext = true, CanPrevious = track > 0, CanSeek = track < s_tracks.Length - 1,
+                IsPlaying = true, CanPlayPause = true, CanNext = true, CanPrevious = track > 0, CanSeek = track < s_tracks.Length - 1, CanRepeat = track < s_tracks.Length - 1,
                 // У прямого эфира, последнего в списке, перематывать нечего.
                 Duration = TimeSpan.FromSeconds(track == s_tracks.Length - 1 ? 0 : 244), Position = TimeSpan.FromSeconds(track == s_tracks.Length - 1 ? 0 : 83), PositionTime = Clock.Now,
             });
@@ -84,6 +84,11 @@ static class DemoServices
         public void Seek(TimeSpan position)
         {
             if (Current is { } media) Set(media with { Position = position, PositionTime = Clock.Now });
+        }
+
+        public void ToggleRepeat()
+        {
+            if (Current is { } media) Set(media with { Repeat = media.Repeat == MediaRepeat.Track ? MediaRepeat.None : MediaRepeat.Track, Position = media.PositionAt(Clock.Now), PositionTime = Clock.Now });
         }
 
         void Set(MediaSnapshot? media)
@@ -150,10 +155,11 @@ static class DemoServices
 
     sealed class Devices : ISoundDevices
     {
-        static readonly SoundDevice[] s_devices = [new("1", "Динамики ноутбука", SoundDeviceKind.Laptop), new("2", "Наушники", SoundDeviceKind.Headphones), new("3", "Колонки на столе", SoundDeviceKind.Speakers)];
+        static readonly SoundDevice[] s_devices = [new("1", "Динамики (Realtek(R) Audio)", SoundDeviceKind.Laptop), new("2", "Наушники (WH-1000XM5)", SoundDeviceKind.Headphones), new("3", "Динамики (Колонки на столе с очень длинным именем)", SoundDeviceKind.Speakers), new("4", "LG ULTRAGEAR (NVIDIA High Definition Audio)", SoundDeviceKind.Monitor)];
         int _chosen;
 
         public SoundDevice? Current => s_devices[_chosen];
+        public IReadOnlyList<SoundDevice> Items => s_devices;
         public bool CanSwitch => true;
         public event Action? Changed;
         public void Load() { }
@@ -161,6 +167,12 @@ static class DemoServices
         public void Next()
         {
             _chosen = (_chosen + 1) % s_devices.Length;
+            Changed?.Invoke();
+        }
+
+        public void Choose(SoundDevice device)
+        {
+            _chosen = Array.IndexOf(s_devices, device);
             Changed?.Invoke();
         }
     }
@@ -372,7 +384,7 @@ static class DemoServices
         public void Reload() { }
         public void Refresh() { }
         public void Check() { }
-        public void Open(AppNotification notification) => Set([.. Items.Where(item => item.Id != notification.Id)]);
+        public void Open(AppNotification notification, bool isByKey = false) => Set([.. Items.Where(item => item.Id != notification.Id)]);
 
         public void Dismiss(AppNotification notification)
         {

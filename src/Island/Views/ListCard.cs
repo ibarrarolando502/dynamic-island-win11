@@ -31,12 +31,14 @@ abstract class ListCard<T> : Card where T : class
     readonly ListArea<T> _list;
     readonly TextLabel _title, _about, _more;
     readonly WordButton _word;
+    readonly WordButton? _offer;
     readonly Button _button;
     int _chosen = -1; // выбранное стрелками
     T? _chosenItem; // оно само: сверху могло прибавиться, а нажатая следом клавиша относится к нему
 
     /// <param name="word">Слово внизу справа: что сделать со всем списком.</param>
-    protected ListCard(Painter painter, string word) : base(painter, BlankHeight)
+    /// <param name="offer">Слово внизу слева: что в список добавить. Видно оно, только когда есть что, см. <see cref="HasOffer"/>.</param>
+    protected ListCard(Painter painter, string word, string offer = "") : base(painter, BlankHeight)
     {
         _list = new(painter, new(Side - Reach, Top), new(Width - 2 * (Side - Reach), Rows * RowHeight), new(0, RowHeight), Rows, position => new Line(painter, position, this), thumbGap: 3, thumbInset: 10);
         Add(_list.Visual);
@@ -47,6 +49,11 @@ abstract class ListCard<T> : Card where T : class
         float length = painter.Measure(word, TextStyle.Small);
         _word = Add(new WordButton(painter, new(Width - Side - length, 0), new(length, 20), new(8, 2), new(8, 6), TextStyle.Small, word, DoWithAll));
         _word.Set(true);
+        if (offer.Length > 0)
+        {
+            _offer = Add(new WordButton(painter, default, new(painter.Measure(offer, TextStyle.Small), 20), new(8, 2), new(8, 6), TextStyle.Small, offer, Fix));
+            _offer.Set(true);
+        }
         _button = Add(new Button(painter, new((Width - 160) / 2, 88), new(160, 36), TextStyle.Strong, ButtonLook.Main, Fix));
     }
 
@@ -55,11 +62,14 @@ abstract class ListCard<T> : Card where T : class
     protected abstract bool IsSame(T a, T b);
     protected abstract Blank WhenBlank { get; }
 
-    protected abstract void Choose(T item);
+    /// <param name="isByKey">Клавишей, а не мышью.</param>
+    protected abstract void Choose(T item, bool isByKey);
     protected abstract void Remove(T item);
     protected abstract void DoWithAll();
-    /// <summary>Нажали кнопку на пустой карточке.</summary>
+    /// <summary>Нажали кнопку на пустой карточке или слово внизу слева.</summary>
     protected virtual void Fix() { }
+    /// <summary>Есть ли что добавить в список.</summary>
+    protected virtual bool HasOffer => false;
 
     public override bool TakesKeyboard => true;
 
@@ -81,7 +91,7 @@ abstract class ListCard<T> : Card where T : class
             case VIRTUAL_KEY.VK_UP: Go(_chosen - 1); return true;
             case VIRTUAL_KEY.VK_HOME: Go(0); return true;
             case VIRTUAL_KEY.VK_END: Go(int.MaxValue); return true;
-            case VIRTUAL_KEY.VK_RETURN or VIRTUAL_KEY.VK_SPACE when chosen is not null: Choose(chosen); return true;
+            case VIRTUAL_KEY.VK_RETURN or VIRTUAL_KEY.VK_SPACE when chosen is not null: Choose(chosen, isByKey: true); return true;
             case VIRTUAL_KEY.VK_DELETE when chosen is not null: Remove(chosen); return true;
             default: return false;
         }
@@ -116,11 +126,13 @@ abstract class ListCard<T> : Card where T : class
         if (hasButton) _button.Set(blank.Button!);
 
         int shown = Math.Min(items.Count, Rows);
-        bool hasFooter = items.Count > 1;
+        bool hasOffer = _offer is not null && items.Count > 0 && HasOffer, hasFooter = items.Count > 1 || hasOffer;
         float footer = Top + shown * RowHeight + 10;
+        _offer?.Show(hasOffer);
+        _offer?.Place(new(Side, footer));
         _word.Show(hasFooter);
         _word.Place(new(Width - Side - _word.Width, footer));
-        _more.Set(items.Count > Rows ? $"и ещё {items.Count - Rows}" : "", Palette.Quiet);
+        _more.Set(items.Count > Rows && !hasOffer ? $"и ещё {items.Count - Rows}" : "", Palette.Quiet);
         _more.Place(new(Side, footer));
         Height = items.Count > 0 ? Top + shown * RowHeight + (hasFooter ? FooterHeight : 0) + BottomRoom : BlankHeight + (hasButton ? 20 : 0);
         return TimeText.NextMinute(now, WindowsLook.Now); // «вчера» наступает в полночь
@@ -140,7 +152,7 @@ abstract class ListCard<T> : Card where T : class
         public Line(Painter painter, Vector2 position, ListCard<T> card) : base(painter)
         {
             (_painter, _card, _corner) = (painter, card, position + new Vector2(Reach, 0));
-            _area = new(painter, position, new(Width - 2 * (Side - Reach), RowHeight), 16, () => { if (Item is { } item) card.Choose(item); }) { IsRow = true };
+            _area = new(painter, position, new(Width - 2 * (Side - Reach), RowHeight), 16, () => { if (Item is { } item) card.Choose(item, isByKey: false); }) { IsRow = true };
             _icon = new(painter, _corner + new Vector2(0, (RowHeight - IconSize) / 2), IconSize, 9);
             float room = Width - 2 * Side - TextLeft;
             _title = new(painter, TextStyle.Strong, default, new(room, 20));
@@ -214,9 +226,9 @@ sealed class NotificationsCard(Painter painter, INotificationService notificatio
         _ => new("Windows закрыла острову доступ", "Открыть его можно в параметрах", "Открыть параметры"),
     };
 
-    protected override void Choose(AppNotification item)
+    protected override void Choose(AppNotification item, bool isByKey)
     {
-        notifications.Open(item);
+        notifications.Open(item, isByKey);
         close();
     }
 
@@ -225,9 +237,9 @@ sealed class NotificationsCard(Painter painter, INotificationService notificatio
     protected override void Fix() => enable();
 }
 
-/// <summary>Треки, отмеченные звездой в плеере, новые сверху. Щелчок ищет трек на YouTube: включить его в самом плеере Windows не даёт.</summary>
+/// <summary>Сохранённые треки, новые сверху. То, что играет сейчас, сохраняют здесь же. Щелчок ищет трек на YouTube: включить его в самом плеере Windows не даёт.</summary>
 /// <param name="find">Открыть поиск трека.</param>
-sealed class FavoritesCard(Painter painter, IFavorites favorites, Action<Favorite> find) : ListCard<Favorite>(painter, "Открыть файлом")
+sealed class FavoritesCard(Painter painter, IFavorites favorites, IMediaService media, Action<Favorite> find) : ListCard<Favorite>(painter, "Открыть файлом", offer: "Сохранить этот трек")
 {
     protected override IReadOnlyList<Favorite> Items => favorites.Items;
 
@@ -239,8 +251,19 @@ sealed class FavoritesCard(Painter painter, IFavorites favorites, Action<Favorit
 
     protected override Look Describe(Favorite item) => new(item.Title, item.Artist, "", null, Icons.Music);
     protected override bool IsSame(Favorite a, Favorite b) => a == b;
-    protected override Blank WhenBlank => new("Любимых треков пока нет", "Отметьте звездой тот, что сейчас играет");
-    protected override void Choose(Favorite item) => find(item);
+    protected override Blank WhenBlank => HasOffer ? new("Любимых треков пока нет", $"Сейчас играет «{Painter.Shorten(media.Current!.Title, TextStyle.Caption, 230)}»", "Сохранить") : new("Любимых треков пока нет", "Включите музыку, и трек можно будет сохранить");
+
+    protected override bool HasOffer => media.Current is { } current && !favorites.Items.Contains(Favorite.Of(current));
+
+    /// <summary>Короткий ответ у нижнего края карточки.</summary>
+    public required Action<string, string> Say { get; init; }
+
+    protected override void Fix()
+    {
+        if (HasOffer && favorites.Toggle(Favorite.Of(media.Current!)) is null) Say(Icons.Music, "Не сохранено: список открыт в другой программе");
+    }
+
+    protected override void Choose(Favorite item, bool isByKey) => find(item);
     protected override void Remove(Favorite item) => favorites.Remove(item);
     protected override void DoWithAll() => favorites.OpenFile();
 }

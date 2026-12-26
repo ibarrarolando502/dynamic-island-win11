@@ -11,7 +11,7 @@ abstract class Card(Painter painter, float height) : Section(painter, default)
     /// <summary>Ширина у всех карточек одна: когда их сменяют, края острова стоят на месте.</summary>
     public const float Width = 422;
     /// <summary>Выше карточек не бывает: под такую готово окно острова.</summary>
-    public const float MaxHeight = 360;
+    public const float MaxHeight = 380;
 
     /// <summary>Сколько места карточке нужно сейчас.</summary>
     public float Height { get; protected set; } = height;

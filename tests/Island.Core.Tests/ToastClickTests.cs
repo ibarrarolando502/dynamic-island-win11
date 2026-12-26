@@ -41,7 +41,60 @@ public class ToastClickTests
     [InlineData("OperaSoftware.OperaWebBrowser.123", "Default", true)]
     [InlineData("", "Profile 1", true)] // окно имени не называет
     [InlineData("MSEdge.UserData.Profile1", "", true)] // профиль неизвестен
+    [InlineData("Chrome.UserData.GuestProfile", "Default", false)] // гость: уведомлений ему не шлют
+    [InlineData("Chrome.UserData.GuestProfile", "", false)]
+    [InlineData("MSEdge.UserData.SystemProfile", "Default", false)] // окно, в котором выбирают профиль
+    [InlineData("web.whatsapp.com-5A1B2C3D_abcdefgh12345!App", "Default", true)] // сайт установлен как программа, и профиля в имени нет
+    [InlineData("web.whatsapp.com-5A1B2C3D_abcdefgh12345!App", "Profile 1", false)] // скорее всего, она из обычного профиля, и вошёл в неё другой человек
+    [InlineData("web.whatsapp.com-5A1B2C3D_abcdefgh12345!App", "", true)]
     public void Tells_the_windows_of_profiles_apart(string window, string profile, bool isOf) => Assert.Equal(isOf, BrowserToast.IsOf(window, profile));
+
+    [Fact]
+    public void Installed_site_is_known_by_its_own_name() // когда уведомление прислала она сама, профиль не важен
+    {
+        const string app = "web.whatsapp.com-5A1B2C3D_abcdefgh12345!App";
+        Assert.True(BrowserToast.IsOf(app, "Profile 1", sender: app));
+        Assert.False(BrowserToast.IsOf("web.whatsapp.com-FFFFFFFF_abcdefgh12345!App", "Profile 1", sender: app)); // та же программа, но из другого профиля
+    }
+
+    [Theory]
+    [InlineData("Chrome", "Chrome", false)]
+    [InlineData("Chrome.UserData.Profile1", "Chrome", false)]
+    [InlineData("Chrome._crx_abc.UserData.Default", "Chrome", false)]
+    [InlineData("Chrome.ABCDEFGHIJKLMNOPQRSTUVWXYZ", "Chrome.ABCDEFGHIJKLMNOPQRSTUVWXYZ", false)] // поставлен одному пользователю
+    [InlineData("ChromeCanary", "Chrome", true)]
+    [InlineData("Chrome", "ChromeCanary", true)]
+    [InlineData("Chromium", "Chrome", true)] // файл у него тоже chrome.exe
+    [InlineData("MSEdgeDev.UserData.Profile1", "MSEdge", true)]
+    [InlineData("MSEdge.UserData.Profile1", "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App", false)] // так Edge называет слушатель
+    [InlineData("MSEdgeDev", "Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!App", true)]
+    [InlineData("MSEdgeDev", "Microsoft.MicrosoftEdge.Dev_8wekyb3d8bbwe!App", false)] // как зовутся остальные, точно не известно, и гадать остров не станет
+    [InlineData("OperaSoftware.OperaWebBrowser.123", "OperaSoftware.OperaWebBrowser.456", false)]
+    [InlineData("OperaSoftware.OperaGXWebBrowser.123", "OperaSoftware.OperaWebBrowser.456", true)]
+    [InlineData("web.whatsapp.com-5A1B2C3D_abcdefgh12345!App", "MSEdge", false)]
+    [InlineData("", "Chrome", false)]
+    [InlineData("Brave", "", false)]
+    public void Knows_another_browser_with_the_same_file(string window, string app, bool isOther) => Assert.Equal(isOther, BrowserToast.IsOther(window, app));
+
+    [Theory]
+    [InlineData("https://web.telegram.org/k/#5", true)]
+    [InlineData("n#https://web.whatsapp.com#79161234567@c.us", true)]
+    [InlineData("n#https://chat1.example#general", false)] // цифра в адресе сайта, а не в метке
+    [InlineData("n#https://news.example#breaking-news", false)] // одна метка на всё
+    [InlineData("n#https://a.example#6b1f7f0e-1c1f-4c55-9a55-0d0f8a1c2b3d", false)] // метки нет, браузер придумал свою
+    [InlineData("p#https://mail.google.com/#07", false)] // тоже: это порядковый номер
+    [InlineData("p#https://web.whatsapp.com/#1a5", true)]
+    [InlineData("n#https://web.telegram.org#4711", false)] // версия A: номер сообщения
+    [InlineData("", false)]
+    public void Knows_which_names_belong_to_a_talk(string chat, bool isNamed) => Assert.Equal(isNamed, ToastChat.IsNamed(chat));
+
+    [Theory]
+    [InlineData("n#https://web.whatsapp.com#u1", "n#https://web.whatsapp.com#u2", false)] // тёзки
+    [InlineData("n#https://web.whatsapp.com#u1", "n#https://web.whatsapp.com#u1", true)]
+    [InlineData("n#https://web.whatsapp.com#u1", "", true)]
+    [InlineData("n#https://web.telegram.org#4711", "n#https://web.telegram.org#4712", true)] // номера сообщений о чате ничего не говорят
+    [InlineData("https://web.telegram.org/k/#5", "https://web.telegram.org/k/#6", false)]
+    public void Tells_namesakes_apart(string a, string b, bool mayBeSame) => Assert.Equal(mayBeSame, ToastChat.MayBeSame(a, b));
 
     [Theory]
     [InlineData("n", "1_u123456_-789", K + "#123456")]
@@ -101,6 +154,38 @@ public class ToastClickTests
     static string Chat(string site, string kind, string tag) => ToastChat.Of(Edge, $"0|1|Default|MSEdge|0|{site}|{kind}#{Origin(site, kind)}#{tag}");
 }
 
+public class PrivateWindowTests
+{
+    /// <summary>Имена и заголовки сняты с настоящих окон 26.12.2026.</summary>
+    [Theory]
+    [InlineData("Новости дня - Google Chrome", "Новости дня - Google Chrome", "chrome.exe", Privacy.Open)]
+    [InlineData("Почта - Google Chrome (Пользователь 1)", "Почта - Google Chrome", "chrome.exe", Privacy.Open)] // так Chrome пишет и имя профиля
+    [InlineData("Telegram Web - Google Chrome (инкогнито)", "Telegram Web - Google Chrome", "chrome.exe", Privacy.Private)]
+    [InlineData("Telegram Web - Google Chrome (Navigation privée)", "Telegram Web - Google Chrome", "chrome.exe", Privacy.Private)]
+    [InlineData("Telegram Web - Google Chrome（シークレット モード）", "Telegram Web - Google Chrome", "Chrome.exe", Privacy.Private)]
+    [InlineData("„Telegram Web - Google Chrome“ (Inkognito)", "Telegram Web - Google Chrome", "chrome.exe", Privacy.Private)]
+    [InlineData("Telegram Web - Google Chrome \u200F(גלישה בסתר)\u200F", "Telegram Web - Google Chrome", "chrome.exe", Privacy.Private)]
+    [InlineData("Telegram Web: Microsoft Edge (InPrivate)", "Telegram Web: [InPrivate]: Microsoft\u200B Edge", "msedge.exe", Privacy.Private)]
+    [InlineData("Почта: Microsoft Edge: Профиль 2", "Почта — Профиль 2: Microsoft\u200B Edge", "msedge.exe", Privacy.Open)]
+    [InlineData("Telegram Web - Google Chrome (Private)", "Telegram Web - Google Chrome", "chrome.exe", Privacy.Open)] // а это профиль с таким именем
+    [InlineData("Telegram Web - Brave (Private)", "Telegram Web - Brave", "brave.exe", Privacy.Private)]
+    [InlineData("Telegram Web - Brave (Приватное с Tor)", "Telegram Web - Brave", "brave.exe", Privacy.Private)]
+    [InlineData("Telegram Web — Яндекс Браузер (Режим Инкогнито)", "Telegram Web — Яндекс Браузер", "browser.exe", Privacy.Private)]
+    [InlineData("Telegram Web - Brave (Профиль 1)", "Telegram Web - Brave", "brave.exe", Privacy.Unknown)] // решит язык браузера
+    [InlineData("Telegram Web - Brave", "Telegram Web - Brave", "brave.exe", Privacy.Open)]
+    [InlineData("Мессенджер (3)", "Мессенджер (3)", "brave.exe", Privacy.Open)] // скобки поставил сам сайт
+    [InlineData("Отчёт (2026) - Google Chrome", "Отчёт (2026) - Google Chrome", "chrome.exe", Privacy.Open)]
+    [InlineData("", "Telegram Web - Google Chrome", "chrome.exe", Privacy.Unknown)] // имени не сказали
+    public void Knows_a_private_window_in_any_language(string name, string title, string program, Privacy privacy) => Assert.Equal(privacy, PrivateWindow.Of(name, title, program));
+
+    [Theory]
+    [InlineData("Адресная строка и строка поиска", true)]
+    [InlineData("Address and search bar", true)]
+    [InlineData("Adress- und Suchleiste", false)]
+    [InlineData("", false)]
+    public void Knows_whether_the_browser_speaks_a_known_language(string addressBar, bool isReadable) => Assert.Equal(isReadable, PrivateWindow.IsReadable(addressBar));
+}
+
 public class SiteTabTests
 {
     const string Telegram = "https://web.telegram.org/", K = Telegram + "k/";
@@ -130,6 +215,13 @@ public class SiteTabTests
     [InlineData("\"2 уведомления\" – элемент группы без названия", Telegram, 4)]
     [InlineData("2 уведомления: звук отключен", Telegram, 4)]
     [InlineData("2 уведомления", Telegram, 4)]
+    // Идёт звонок.
+    [InlineData("Вкладка \"Telegram Web, включена запись с микрофона\" использует 18,0 МБ памяти", Telegram, 5)]
+    [InlineData("Вкладка \"2 уведомления, включена запись с микрофона\" использует 18,0 МБ памяти", Telegram, 4)]
+    [InlineData("2 уведомления, включена запись с камеры и микрофона", Telegram, 4)]
+    [InlineData("2 повідомлення, включена запись с микрофона", Telegram, 1)]
+    [InlineData("2 уведомления — запись с микрофона – Использование памяти – 19,1 МБ", Telegram, 4)]
+    [InlineData("10 яблок, рецепт пирога", Telegram, 0)]
     [InlineData("1 notification - Pinned", Telegram, 4)]
     [InlineData("1 notification – Sleeping", Telegram, 4)]
     [InlineData("2 повідомлення", Telegram, 1)] // остальное проверят по адресу, но позже настоящей
@@ -143,7 +235,19 @@ public class SiteTabTests
     [InlineData("бро", Telegram, 2)] // версия A зовёт вкладку именем открытого чата
     [InlineData("Вкладка \"бро\" закреплена", Telegram, 2)]
     [InlineData("бро, ты где", Telegram, 0)]
+    [InlineData("бро — закреплено", Telegram, 2)]
+    [InlineData("бро входит в группу Мессенджеры", Telegram, 2)]
+    [InlineData("бро, включена запись с микрофона", Telegram, 2)]
+    [InlineData("(3) бро", Telegram, 2)]
+    // Имена, которые распались бы на тех же знаках, что и приписки браузера.
+    [InlineData("Соседи - дом 5", Telegram, 2)]
+    [InlineData("Вкладка \"Соседи - дом 5\" закреплена", Telegram, 2)]
+    [InlineData("Соседи - дом 5 – Использование памяти – 21,7 МБ", Telegram, 2)]
+    [InlineData("Соседи - дом 55", Telegram, 0)]
+    [InlineData("Работа: план \"Б\"", Telegram, 2)]
+    [InlineData("Работа", Telegram, 0)]
     [InlineData("Telegram: Contact @durov", Telegram, 0)] // страница t.me
+    [InlineData("Telegram: воспроизводится аудио", Telegram, 3)] // а это дописал браузер
     [InlineData("10 лучших фильмов", Telegram, 0)]
     [InlineData("Почта", Telegram, 0)]
     [InlineData("2 уведомления", "https://web.whatsapp.com/", 0)]
@@ -166,7 +270,23 @@ public class SiteTabTests
     [InlineData("(", Telegram, 0)]
     [InlineData("", Telegram, 0)]
     [InlineData("localhost", "http://localhost/", 0)]
-    public void Recognizes_the_tab_by_its_title(string title, string site, int likeness) => Assert.Equal(likeness, SiteTab.Likeness(title, site, ["мама", "бро"]));
+    [InlineData("Болталка", "https://xn--80aab1bdbs7a.xn--p1ai/", 5)] // болталка.рф
+    public void Recognizes_the_tab_by_its_title(string title, string site, int likeness) => Assert.Equal(likeness, SiteTab.Likeness(title, site, ["мама", "бро", "Соседи - дом 5", "Работа: план \"Б\"", ""]));
+
+    [Theory]
+    [InlineData("2 ta bildirishnoma", Telegram, true)]
+    [InlineData("알림 2개", Telegram, true)]
+    [InlineData("Вкладка \"2 ta bildirishnoma\" закреплена", Telegram, true)]
+    [InlineData("Новости дня", Telegram, false)]
+    [InlineData("Курс доллара 26 декабря 2026 года", Telegram, false)]
+    // Память дописывает браузер, и ждать здесь нечего.
+    [InlineData("Вкладка \"Новости дня\" использует 18,9 МБ памяти", Telegram, false)]
+    [InlineData("Вкладка \"Новости дня\" использует 117 МБ памяти", Telegram, false)]
+    [InlineData("Новости дня\u00A0– Использование памяти\u00A0– 117 МБ", Telegram, false)]
+    [InlineData("News - Memory usage - 117 MB", Telegram, false)]
+    [InlineData("2 ta bildirishnoma", "https://web.whatsapp.com/", false)]
+    [InlineData("", Telegram, false)]
+    public void Waits_for_a_counter_in_an_unknown_language(string title, string site, bool mayChange) => Assert.Equal(mayChange, SiteTab.MayChange(title, site));
 
     [Theory]
     [InlineData("web.telegram.org/k/#@durov", Telegram, true)]
@@ -177,6 +297,10 @@ public class SiteTabTests
     [InlineData("как сварить кашу", Telegram, false)]
     [InlineData("edge://settings", Telegram, false)]
     [InlineData("", Telegram, false)]
+    [InlineData("почта.рф/inbox", "https://xn--80a1acny.xn--p1ai/", true)] // браузер показывает буквы, а в уведомлении стоит это
+    [InlineData("https://xn--80a1acny.xn--p1ai/", "https://почта.рф/", true)]
+    [InlineData("почта.рф", "https://xn--80aswg.xn--p1ai/", false)]
+    [InlineData("127.0.0.1:8771/k/", "http://127.0.0.1:8771/", true)]
     public void Checks_the_site_by_the_address(string shown, string site, bool isAt) => Assert.Equal(isAt, SiteTab.IsAt(shown, site));
 
     [Theory]

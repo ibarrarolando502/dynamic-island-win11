@@ -39,7 +39,7 @@ sealed class Favorites : IFavorites
             File.WriteAllLines(fresh, items.Reverse().Select(item => item.ToString()), Encoding.UTF8);
             File.Move(fresh, s_file, overwrite: true); // если питание пропадёт посреди записи, останется прежний файл
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // до перезапуска звёздочка всё равно помнится
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // до перезапуска трек всё равно помнится
     }
 
     public void OpenFile() => Explorer.Open(s_file);

@@ -377,11 +377,11 @@ internal sealed class NotificationService : INotificationService, IDisposable
 
     // ---- Команды ----
 
-    public async void Open(AppNotification notification)
+    public async void Open(AppNotification notification, bool isByKey)
     {
-        // Строку в истории выбирают и клавишей. Пока её держат, она повторяется, и повторы достались бы окну, которое выйдет вперёд, а в нём, может быть, недописанное сообщение.
-        // К тому же вперёд Windows пускает лишь до следующего нажатия.
-        for (int i = 0; Keyboard.IsHeld(VIRTUAL_KEY.VK_RETURN) || Keyboard.IsHeld(VIRTUAL_KEY.VK_SPACE); i++)
+        // Пока клавишу, которой выбрали строку, держат, она повторяется, и повторы достались бы окну, которое выйдет вперёд, а в нём, может быть, недописанное сообщение.
+        // К тому же вперёд Windows пускает лишь до следующего нажатия. Щёлкнувшего мышью это не касается: пробел он, может быть, держит, чтобы говорить в Zoom.
+        for (int i = 0; isByKey && (Keyboard.IsHeld(VIRTUAL_KEY.VK_RETURN) || Keyboard.IsHeld(VIRTUAL_KEY.VK_SPACE)); i++)
         {
             if (i > MaxKeyChecks) return;
             await Task.Delay(15);
@@ -389,12 +389,14 @@ internal sealed class NotificationService : INotificationService, IDisposable
         var entries = (_entries ?? []).Select(Complete).ToArray();
         // Кто его прислал, могли узнать уже после того, как оно вышло на капсулу.
         if (_history?.Items.FirstOrDefault(known => NotificationHistory.IsSame(known, notification)) is { } its) notification = Join(notification, its);
-        // Новое сообщение часто занимает место прежнего. Щелчок по нему ведёт в тот же чат, а по самому прежнему щёлкать уже не по чему. Под другим заголовком это уже другая тема той же группы.
-        var present = Array.Find(entries, entry => NotificationHistory.IsSame(entry, notification)) ?? Array.Find(entries, entry => notification.Chat.Length > 0 && entry.AppId == notification.AppId && entry.Chat == notification.Chat && entry.Title == notification.Title);
+        bool isRecent = DateTime.UtcNow - notification.Time < ReplaceTime;
+        // Новое сообщение часто занимает место прежнего. Щелчок по нему ведёт в тот же чат, а по самому прежнему щёлкать уже не по чему.
+        var present = Array.Find(entries, entry => NotificationHistory.IsSame(entry, notification)) ?? Array.Find(entries, IsNext);
         // Если чат не назван, то только что пришедшее могло смениться другим под тем же заголовком. У давно прочитанного под ним бывает уже совсем другое.
-        if (present is null && !ToastChat.IsAddress(notification.Chat) && DateTime.UtcNow - notification.Time < ReplaceTime) present = Array.Find(entries, entry => NotificationHistory.IsSameChat(entry, notification));
-        // Окошко узнают по заголовку, а он бывает одинаковым: нажимать можно, только если новее с таким же нет.
-        bool isNewest = present is not null && Array.Find(entries, entry => entry.Title == present.Title)?.Id == present.Id;
+        if (present is null && !ToastChat.IsAddress(notification.Chat) && isRecent) present = Array.Find(entries, IsFromSame);
+        // Окошко узнают по заголовку, а он бывает одинаковым: нажимать можно, только если новее с таким же нет, а прежние, которые ещё могут стоять на экране, о том же чате.
+        bool isNewest = present is not null && Array.Find(entries, entry => entry.Title == present.Title)?.Id == present.Id
+            && !Array.Exists(entries, entry => entry.Title == present.Title && (entry.IsWaiting || DateTime.UtcNow - entry.Time < ReplaceTime) && (entry.AppId != present.AppId || !ToastChat.MayBeSame(entry.Chat, present.Chat)));
         PInvoke.AllowSetForegroundWindow(uint.MaxValue); // щёлкнули по острову, а на передний план выйдет другая программа
         var order = present is null ? notification : Join(present, notification);
         string[] talks = [.. (_history?.Items ?? []).Where(known => order.Link.Length > 0 && known.Link == order.Link).Select(known => known.Title).Prepend(order.Title).Where(title => title.Length > 0).Distinct().Take(MaxTalks)];
@@ -406,9 +408,18 @@ internal sealed class NotificationService : INotificationService, IDisposable
             return;
         }
         // Программы нет в меню «Пуск», но в центре уведомлений Windows это уведомление откроется как обычно.
-        if (result == ClickResult.Nothing) await Task.Run(() => Launch("ms-actioncenter:"));
-        if (result == ClickResult.Failed) await Task.Run(() => Launch(InStartMenu(order.AppId)));
+        if (result == ClickResult.Nothing || result == ClickResult.Failed && !await Task.Run(() => ToastClick.OpenPlainly(order))) await Task.Run(() => Launch("ms-actioncenter:"));
         Read(); // нажатое окошко Windows убирает из центра уведомлений сама
+
+        // Под другим заголовком это уже другая тема той же группы, а в другом профиле браузера — другая учётная запись. Если метка у сайта одна на всё, то и новое через минуту уже о другом.
+        bool IsNext(AppNotification entry) =>
+            notification.Chat.Length > 0 && entry.AppId == notification.AppId && entry.Chat == notification.Chat && entry.Title == notification.Title && IsSameProfile(entry) && (isRecent || ToastChat.IsNamed(notification.Chat));
+
+        // Тёзки пишут и в одну минуту. Различают их имена чатов, а если их нет, то фотографии.
+        bool IsFromSame(AppNotification entry) =>
+            NotificationHistory.IsSameChat(entry, notification) && IsSameProfile(entry) && ToastChat.MayBeSame(entry.Chat, notification.Chat) && (entry.Face is null || notification.Face is null || entry.Face.IsSame(notification.Face));
+
+        bool IsSameProfile(AppNotification entry) => entry.Profile == notification.Profile || entry.Profile.Length == 0 || notification.Profile.Length == 0;
 
         static AppNotification Join(AppNotification its, AppNotification other) => its with { Link = its.Link.Length > 0 ? its.Link : other.Link, Chat = its.Chat.Length > 0 ? its.Chat : other.Chat, Profile = its.Profile.Length > 0 ? its.Profile : other.Profile };
     }

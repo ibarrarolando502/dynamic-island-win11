@@ -78,6 +78,49 @@ public readonly record struct MediaTimeline(TimeSpan Start, TimeSpan End, TimeSp
     }
 }
 
+public enum MediaRepeat { None, Track, /// <summary>Повторяется весь список. Включают это только в самом плеере.</summary>
+    List }
+
+/// <summary>
+/// Повтор трека силами острова. Браузеры повторять по чужой просьбе не умеют, но перемотать их можно, поэтому перед самым концом трек отправляется в начало.
+/// Относится повтор к одному треку: оставленный включённым, он крутил бы потом и фильм.
+/// </summary>
+public sealed class TrackLoop
+{
+    /// <summary>За столько секунд до конца трек пора перемотать: чуть позже плеер уже включил бы следующий.</summary>
+    public const double Lead = 0.7;
+    /// <summary>Чаще перематывать нельзя: плеер мог и не послушаться.</summary>
+    public const double Pause = 3;
+    /// <summary>Опоздать на столько можно только во сне: часы острова в нём идут, а трек стоял. Где он теперь на самом деле, неизвестно, и перематывать его нельзя.</summary>
+    public const double TooLate = 3;
+
+    TimeSpan _duration; // ноль — повтор выключен
+    double _jumpedAt = double.NegativeInfinity;
+
+    /// <summary>Можно ли повторять трек такой длины.</summary>
+    public static bool Fits(TimeSpan duration) => duration.TotalSeconds > Lead + Pause;
+
+    public void Start(TimeSpan duration) => (_duration, _jumpedAt) = (duration, double.NegativeInfinity);
+    public void Stop() => _duration = default;
+
+    /// <summary>У того же трека другая длительность. Если больше, значит, раньше шла реклама, а это сам ролик: повторять нужно его.</summary>
+    public void Follow(TimeSpan duration)
+    {
+        if (_duration > TimeSpan.Zero && duration > _duration) _duration = duration;
+    }
+
+    /// <summary>Повторяется ли то, что играет. Посреди ролика браузер сообщает длительность рекламы, и её крутить не нужно.</summary>
+    public bool IsFor(TimeSpan duration) => _duration > TimeSpan.Zero && (duration - _duration).Duration() < TimeSpan.FromSeconds(1);
+
+    /// <summary>Когда перемотать.</summary>
+    /// <param name="position">Место в треке в момент <paramref name="time"/>.</param>
+    /// <returns>Бесконечность, если повторять нечего.</returns>
+    public double JumpAt(TimeSpan duration, TimeSpan position, double time, double rate) =>
+        IsFor(duration) ? Math.Max(time + ((duration - position).TotalSeconds - Lead) / rate, _jumpedAt + Pause) : double.PositiveInfinity;
+
+    public void Jumped(double now) => _jumpedAt = now;
+}
+
 /// <summary>Что играет прямо сейчас. Любое изменение (трек, пауза, перемотка) — новый снимок.</summary>
 public sealed record MediaSnapshot
 {
@@ -90,6 +133,8 @@ public sealed record MediaSnapshot
     public bool CanNext { get; init; }
     public bool CanPrevious { get; init; }
     public bool CanSeek { get; init; }
+    public bool CanRepeat { get; init; }
+    public MediaRepeat Repeat { get; init; }
 
     /// <summary>Ноль, если плеер не сообщает длительность (например, прямой эфир).</summary>
     public TimeSpan Duration { get; init; }

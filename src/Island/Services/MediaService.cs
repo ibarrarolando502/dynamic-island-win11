@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Island.Core;
 using Island.Interop;
 using Windows.Foundation;
+using Windows.Media;
 using Windows.Media.Control;
 using Windows.Storage.Streams;
 using Session = Windows.Media.Control.GlobalSystemMediaTransportControlsSession;
@@ -36,7 +37,7 @@ internal sealed class MediaService : IMediaService, IDisposable
     enum Stale { Nothing = 0, State = 1, Track = 2, Sessions = 4 }
 
     readonly record struct Track(string Title, string Artist, string Album);
-    sealed record Reading(Session Session, string App, bool IsPlaying, double Rate, bool CanPlayPause, bool CanToggle, bool CanNext, bool CanPrevious, bool CanSeek,
+    sealed record Reading(Session Session, string App, bool IsPlaying, double Rate, bool CanPlayPause, bool CanToggle, bool CanNext, bool CanPrevious, bool CanSeek, bool CanRepeat, MediaRepeat Repeat,
         MediaTimeline Timeline, Track? Track, IRandomAccessStreamReference? Thumbnail);
 
     readonly SemaphoreSlim _signal = new(0);
@@ -67,6 +68,7 @@ internal sealed class MediaService : IMediaService, IDisposable
     double _positionTime, _rate, _seekUntil;
     DateTimeOffset _seekedAt;
     bool _playing;
+    readonly TrackLoop _loop = new(); // повтор, которого сам плеер не умеет
 
     public MediaSnapshot? Current { get; private set; }
     public event Action? Changed;
@@ -81,17 +83,33 @@ internal sealed class MediaService : IMediaService, IDisposable
             double wakeAt = double.PositiveInfinity;
             foreach (double time in (ReadOnlySpan<double>)[_retryAt, _holdUntil, _settleUntil, _seekUntil, _doubted is null ? 0 : _trackSince + CoverDoubt])
                 if (time > 0) wakeAt = Math.Min(wakeAt, time);
+            wakeAt = Math.Min(wakeAt, JumpAt);
 
             if (double.IsInfinity(wakeAt)) await _signal.WaitAsync();
             else await _signal.WaitAsync(TimeSpan.FromSeconds(Math.Max(0, wakeAt - Clock.Now) + 0.001));
             if (_disposed) return;
-
             var stale = (Stale)Interlocked.Exchange(ref _stale, 0);
             // После сбоя связи с системой нет, и до назначенной попытки делать нечего.
             if (_retryAt > 0) stale = Clock.Now >= _retryAt ? Stale.Sessions : Stale.Nothing;
             if (stale != Stale.Nothing) await RefreshAsync(stale);
             else Apply(_last);
+            if (!_disposed) TurnBack(); // только теперь: плеер мог сообщить, что давно стоит на паузе
         }
+    }
+
+    /// <summary>Возвращает в начало трек, который вот-вот кончится, если его повторяют.</summary>
+    void TurnBack()
+    {
+        double now = Clock.Now, late = now - JumpAt;
+        if (late < 0) return;
+        if (late < TrackLoop.TooLate)
+        {
+            _loop.Jumped(now);
+            Seek(TimeSpan.Zero);
+            return;
+        }
+        _loop.Stop();
+        if (Current is not null && _holdUntil == 0) Show(CreateSnapshot());
     }
 
     public void Dispose()
@@ -167,11 +185,11 @@ internal sealed class MediaService : IMediaService, IDisposable
         if (stale.HasFlag(Stale.Track)) (track, thumbnail) = await ReadTrackAsync(player.Session);
 
         return new Reading(player.Session, player.App, isPlaying, playback.Rate, CanPlayPause: playback.CanToggle || (isPlaying ? playback.CanPause : playback.CanPlay),
-            playback.CanToggle, playback.CanNext, playback.CanPrevious, playback.CanSeek, timeline, track, thumbnail);
+            playback.CanToggle, playback.CanNext, playback.CanPrevious, playback.CanSeek, playback.CanRepeat, playback.Repeat, timeline, track, thumbnail);
     }
 
     /// <summary>Что плеер сообщил о себе.</summary>
-    sealed record Playback(Status Status, double Rate, bool CanToggle, bool CanPlay, bool CanPause, bool CanNext, bool CanPrevious, bool CanSeek);
+    sealed record Playback(Status Status, double Rate, bool CanToggle, bool CanPlay, bool CanPause, bool CanNext, bool CanPrevious, bool CanSeek, bool CanRepeat, MediaRepeat Repeat);
 
     /// <summary>
     /// Сеанс плеера и последнее, что он сообщил. Спрашивать сеанс, когда вздумается, нельзя: обновляя состояние, Windows уничтожает прежний объект
@@ -234,12 +252,13 @@ internal sealed class MediaService : IMediaService, IDisposable
         {
             if (Session.GetPlaybackInfo() is not { } info)
             {
-                _playback ??= new(Status.Closed, 1, false, false, false, false, false, false); // Windows и сама ничего о нём не знает: остальным плеерам это не мешает
+                _playback ??= new(Status.Closed, 1, false, false, false, false, false, false, false, default); // Windows и сама ничего о нём не знает: остальным плеерам это не мешает
                 return;
             }
             var controls = info.Controls;
             _playback = new(info.PlaybackStatus, info.PlaybackRate is > 0 and < 100 and var rate ? rate : 1, // иногда приходит ноль, хотя трек играет
-                controls.IsPlayPauseToggleEnabled, controls.IsPlayEnabled, controls.IsPauseEnabled, controls.IsNextEnabled, controls.IsPreviousEnabled, controls.IsPlaybackPositionEnabled);
+                controls.IsPlayPauseToggleEnabled, controls.IsPlayEnabled, controls.IsPauseEnabled, controls.IsNextEnabled, controls.IsPreviousEnabled, controls.IsPlaybackPositionEnabled,
+                controls.IsRepeatEnabled, info.AutoRepeatMode switch { MediaPlaybackAutoRepeatMode.Track => MediaRepeat.Track, MediaPlaybackAutoRepeatMode.List => MediaRepeat.List, _ => MediaRepeat.None });
             _lastInfo = info;
         }
 
@@ -335,6 +354,7 @@ internal sealed class MediaService : IMediaService, IDisposable
             (_coverLoad, _cover, _oldCover, _doubted, _track, _timeline) = (null, null, null, null, default, null);
             _trackSince = _holdUntil = _settleUntil = _seekUntil = 0;
             _seekedAt = default;
+            _loop.Stop();
         }
         else if (_last is not null && reading is not null && _settleUntil == 0 && now - _trackSince > 1
             && (_last.Timeline.Duration - reading.Timeline.Duration).Duration() > TimeSpan.FromSeconds(2))
@@ -352,6 +372,7 @@ internal sealed class MediaService : IMediaService, IDisposable
         _last = reading with { Track = null, Thumbnail = null };
 
         if (reading.Track is { } track) UpdateTrack(track, reading.Thumbnail, now);
+        _loop.Follow(reading.Timeline.Duration);
         UpdatePosition(reading, now);
         Publish(now);
     }
@@ -366,6 +387,7 @@ internal sealed class MediaService : IMediaService, IDisposable
             _cover = null;
             _trackSince = now;
             (_settleUntil, _seekUntil, _seekedAt) = (0, 0, default);
+            _loop.Stop();
             // Срок не продлевается: при быстром перелистывании названия должны сменяться.
             if (_holdUntil == 0) _holdUntil = now + CoverGrace;
         }
@@ -464,6 +486,8 @@ internal sealed class MediaService : IMediaService, IDisposable
             CanNext = reading.CanNext,
             CanPrevious = reading.CanPrevious,
             CanSeek = reading.CanSeek && duration > TimeSpan.Zero,
+            CanRepeat = reading.CanRepeat || reading.CanSeek && TrackLoop.Fits(duration),
+            Repeat = reading.CanRepeat ? reading.Repeat : _loop.IsFor(duration) ? MediaRepeat.Track : MediaRepeat.None,
             Duration = duration,
             Position = position > TimeSpan.Zero ? position : TimeSpan.Zero,
             PositionTime = _positionTime,
@@ -504,9 +528,31 @@ internal sealed class MediaService : IMediaService, IDisposable
         _signal.Release(); // учесть новый срок ожидания
 
         if (await SendAsync(session => session.TryChangePlaybackPositionAsync((reading.Timeline.Start + position).Ticks))) return;
-        // Плеер отказал: вернуться к тому, что он сообщал.
+        // Плеер отказал: вернуться к тому, что он сообщал. И повторять трек перемоткой тогда тоже не выйдет.
+        _loop.Stop();
         (_timeline, _seekUntil, _seekedAt) = (null, 0, default);
         Mark(Stale.State);
+    }
+
+    /// <summary>Когда вернуть трек в начало; бесконечность, если не нужно.</summary>
+    double JumpAt => _playing && _last is { CanRepeat: false, CanSeek: true } reading ? _loop.JumpAt(reading.Timeline.Duration, _position, _positionTime, _rate) : double.PositiveInfinity;
+
+    /// <summary>Если плеер умеет повторять сам, повтор включается в нём, и о перемене он сообщит. Остальных перематывает остров.</summary>
+    public void ToggleRepeat()
+    {
+        if (_disposed || _last is not { } reading) return;
+        if (reading.CanRepeat)
+        {
+            var mode = reading.Repeat == MediaRepeat.Track ? MediaPlaybackAutoRepeatMode.None : MediaPlaybackAutoRepeatMode.Track;
+            Send(session => session.TryChangeAutoRepeatModeAsync(mode));
+            return;
+        }
+        var duration = reading.Timeline.Duration;
+        if (_loop.IsFor(duration)) _loop.Stop();
+        else if (reading.CanSeek && TrackLoop.Fits(duration)) _loop.Start(duration);
+        else return;
+        if (Current is not null && _holdUntil == 0) Show(CreateSnapshot());
+        _signal.Release(); // учесть новый срок
     }
 
     async void Send(Func<Session, IAsyncOperation<bool>> command) => await SendAsync(command);

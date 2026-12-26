@@ -52,6 +52,9 @@ sealed class PanelView : View
 
     public void Close() => _card!.Close();
 
+    /// <summary>Карточка только что появилась под курсором, и щелчок, скорее всего, метил в то, что было на её месте.</summary>
+    public bool IsFresh(double now) => now - _turnedAt < DoubleClickTime;
+
     /// <summary>Сменяет карточку на глазах у пользователя: одна растворяется, другая проявляется, а остров тем временем меняет высоту.</summary>
     public void Show(CardKind kind, double now)
     {
@@ -151,7 +154,7 @@ sealed class PanelView : View
     {
         double now = Clock.Now;
         // Щелчок по тому, что появилось под курсором только что: нацеленный ещё в капсулу или второй из двойного.
-        if (_card!.Find(position) is not { } control || now - Math.Max(_turnedAt, control.ShownAt) < DoubleClickTime) return;
+        if (_card!.Find(position) is not { } control || IsFresh(now) || now - Math.Max(control.ShownAt, control.Owner.ShownAt) < DoubleClickTime) return;
         (_pressed, _pressedAt) = (control, now);
         control.Press(position);
     }
@@ -168,7 +171,10 @@ sealed class PanelView : View
     public void Scroll(int steps) => _card?.Scroll(steps);
     public void Type(char letter) => _card?.Type(letter);
     public bool Press(VIRTUAL_KEY key) => _card?.Press(key) == true;
-    public void RightClicked(Vector2 position) => _card!.RightClick(_card.Find(position));
+    public void RightClicked(Vector2 position)
+    {
+        if (!IsFresh(Clock.Now)) _card!.RightClick(_card.Find(position));
+    }
 
     void Release(Vector2? position)
     {

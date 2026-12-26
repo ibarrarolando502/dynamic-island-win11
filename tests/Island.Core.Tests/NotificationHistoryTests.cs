@@ -36,6 +36,32 @@ public class NotificationHistoryTests
     }
 
     [Fact]
+    public void Same_words_from_namesakes_are_two_messages()
+    {
+        const string site = "https://web.whatsapp.com/", chat = "n#https://web.whatsapp.com#";
+        _history.Merge([Item("Саша", 1.2, "Привет", link: site, id: 1) with { Chat = chat + "u1" }, Item("Саша", 1, "Привет", link: site, id: 2) with { Chat = chat + "u2" }], s_now);
+        Assert.Equal(2, _history.Items.Count);
+        _history.Merge([Item("Саша", 0.8, "Привет", link: site, id: 3) with { Chat = chat + "u2" }], s_now); // а это уже повтор
+        Assert.Equal([3u, 1u], _history.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public void Namesake_is_not_lost_while_the_chat_is_unknown()
+    {
+        const string site = "https://web.whatsapp.com/", chat = "n#https://web.whatsapp.com#";
+        _history.Merge([Item("Саша", 1.2, "Привет", link: site, id: 1) with { Chat = chat + "u1" }], s_now); // мессенджер его уже убрал
+        var second = Item("Саша", 1, "Привет", link: site, id: 2);
+        _history.Merge([second], s_now); // чей это чат, помощник ещё не ответил
+        Assert.Equal(2, _history.Items.Count);
+        _history.Merge([second with { Chat = chat + "u2" }], s_now);
+        Assert.Equal([2u, 1u], _history.Items.Select(item => item.Id));
+
+        _history.Merge([Item("Саша", 0.8, "Привет", link: site, id: 3)], s_now);
+        _history.Merge([Item("Саша", 0.8, "Привет", link: site, id: 3) with { Chat = chat + "u2" }], s_now); // а этот оказался повтором
+        Assert.Equal([3u, 1u], _history.Items.Select(item => item.Id));
+    }
+
+    [Fact]
     public void Remembers_where_the_click_leads()
     {
         const string chat = Telegram + "k/#111";

@@ -176,6 +176,12 @@ public sealed class IslandModel
         return true;
     }
 
+    /// <summary>Курсор перешёл на другую часть острова, и раскрыться должно другое: ожидание начинается сначала. Если остров и не собирался раскрываться, ничего не меняется.</summary>
+    public void Restart(double now)
+    {
+        if (_openAt != Never) _openAt = now + (LetsClicksThrough ? CoveredHoverDelay : HoverDelay);
+    }
+
     public void PointerLeave(double now)
     {
         if (!IsPointerOver) return;

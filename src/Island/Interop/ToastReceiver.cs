@@ -32,7 +32,25 @@ static unsafe partial class ToastReceiver
         return true;
     }
 
-    static Guid? Find(string app) => Parse(Registry.GetValue(@"HKEY_CLASSES_ROOT\AppUserModelId\" + app, "CustomActivator", null) as string) ?? (app.Contains('!') ? InPackage(app) : InStartMenu(app));
+    /// <summary>Файл программы с этим приёмником: по нему узнают её окна.</summary>
+    /// <returns>null, если приёмника нет или его адрес Windows держит внутри пакета.</returns>
+    public static string? FileOf(string app)
+    {
+        const string end = ".exe";
+        if (Find(app) is not { } id || Registry.GetValue($@"HKEY_CLASSES_ROOT\CLSID\{id:B}\LocalServer32", null, null) is not string line) return null;
+        int at = line.IndexOf(end, StringComparison.OrdinalIgnoreCase); // дальше параметры, а кавычки вокруг пути ставят не все
+        return at < 0 ? null : line[..(at + end.Length)].Trim(' ', '"');
+    }
+
+    static (string App, Guid? Id) s_found = ("", null); // спрашивают дважды, а искать среди ярлыков долго
+
+    static Guid? Find(string app)
+    {
+        if (s_found.App != app) s_found = (app, Look(app));
+        return s_found.Id;
+    }
+
+    static Guid? Look(string app) => Parse(Registry.GetValue(@"HKEY_CLASSES_ROOT\AppUserModelId\" + app, "CustomActivator", null) as string) ?? (app.Contains('!') ? InPackage(app) : InStartMenu(app));
 
     static Guid? Parse(string? text) => Guid.TryParse(text, out var id) ? id : null;
 
@@ -74,7 +92,16 @@ static unsafe partial class ToastReceiver
     }
 
     /// <summary>Обычная программа — в свойствах своего ярлыка.</summary>
-    static Guid? InStartMenu(string app)
+    static Guid? InStartMenu(string app) => AskShortcut(app, PropertyStore.Receiver);
+
+    /// <summary>Файл, который запускает ярлык программы.</summary>
+    /// <returns>null, если ярлыка нет.</returns>
+    public static string? TargetOf(string app) => AskShortcut(app, store => PropertyStore.Target(store) is { } path ? new Named(path) : (Named?)null)?.Path;
+
+    readonly record struct Named(string Path);
+
+    /// <summary>Первый ответ среди ярлыков программы в меню «Пуск».</summary>
+    static T? AskShortcut<T>(string app, Func<nint, T?> ask) where T : struct
     {
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
         foreach (var menu in (Environment.SpecialFolder[])[Environment.SpecialFolder.Programs, Environment.SpecialFolder.CommonPrograms])
@@ -85,9 +112,9 @@ static unsafe partial class ToastReceiver
             {
                 // Имя программы стоит в самом файле ярлыка, а разбирать по всем правилам каждый из сотни — почти секунда.
                 if (!Has(file, app) || SHGetPropertyStoreFromParsingName(file, 0, 0, PropertyStore.Type, out nint store) < 0) continue;
-                var receiver = PropertyStore.App(store) == app ? PropertyStore.Receiver(store) : null;
+                var answer = PropertyStore.App(store) == app ? ask(store) : null;
                 RawCom.Release(ref store);
-                if (receiver is not null) return receiver;
+                if (answer is not null) return answer;
             }
         }
         return null;
@@ -108,29 +135,35 @@ static unsafe class PropertyStore
 
     public static readonly Guid Type = new("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
     static readonly Guid s_model = new("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"); // System.AppUserModel
+    static readonly Guid s_link = new("B9B4B3FC-2B51-4A42-B5D8-324146AFCF25"); // System.Link
 
     /// <summary>Имя программы.</summary>
-    public static string? App(nint store)
-    {
-        var value = Read(store, 5);
-        string? name = value.Type == PropertyValue.Text ? Marshal.PtrToStringUni(value.Content) : null;
-        PropertyValue.Clear(&value);
-        return name;
-    }
+    public static string? App(nint store) => Text(store, s_model, 5);
+
+    /// <summary>Файл, на который указывает ярлык.</summary>
+    public static string? Target(nint store) => Text(store, s_link, 2);
 
     /// <summary>Её приёмник щелчков.</summary>
     public static Guid? Receiver(nint store)
     {
-        var value = Read(store, 26);
+        var value = Read(store, s_model, 26);
         Guid? id = value.Type == ClassId ? *(Guid*)value.Content : null;
         PropertyValue.Clear(&value);
         return id;
     }
 
-    static PropertyValue Read(nint store, uint id)
+    static string? Text(nint store, Guid group, uint id)
+    {
+        var value = Read(store, group, id);
+        string? text = value.Type == PropertyValue.Text ? Marshal.PtrToStringUni(value.Content) : null;
+        PropertyValue.Clear(&value);
+        return text;
+    }
+
+    static PropertyValue Read(nint store, Guid group, uint id)
     {
         const int getValue = 5; // номер метода IPropertyStore
-        var key = new PropertyKey { Format = s_model, Id = id };
+        var key = new PropertyKey { Format = group, Id = id };
         PropertyValue value = default;
         ((delegate* unmanaged<nint, PropertyKey*, PropertyValue*, int>)RawCom.Table(store)[getValue])(store, &key, &value);
         return value;

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Windows.Win32;
 using Windows.Win32.Foundation;
@@ -17,13 +18,65 @@ static unsafe partial class WindowOwner
     private static partial char** CommandLineToArgvW(char* line, out int count);
     [LibraryImport("shell32.dll")]
     private static partial int SHGetPropertyStoreForWindow(nint window, in Guid type, out nint store);
+    [LibraryImport("kernel32.dll")]
+    private static partial int GetApplicationUserModelId(nint process, uint* length, char* app);
+
+    /// <summary>Все окна на экране и вне его, верхние первыми. Сначала весь список, а разбираться с окнами потом: пока это делаешь, они меняются местами.</summary>
+    public static List<HWND> All()
+    {
+        var all = new List<HWND>();
+        var list = GCHandle.Alloc(all);
+        PInvoke.EnumWindows(&Add, GCHandle.ToIntPtr(list));
+        list.Free();
+        return all;
+
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+        static BOOL Add(HWND window, LPARAM list)
+        {
+            ((List<HWND>)GCHandle.FromIntPtr(list).Target!).Add(window);
+            return true;
+        }
+    }
+
+    public static uint ProcessOf(HWND window)
+    {
+        uint id = 0;
+        PInvoke.GetWindowThreadProcessId(window, &id);
+        return id;
+    }
 
     /// <returns>Файл программы; null, если Windows его не говорит.</returns>
-    public static string? PathOf(HWND window)
+    public static string? PathOf(HWND window) => PathOf(ProcessOf(window));
+
+    /// <summary>Окно ли это программы, которую Windows зовёт так.</summary>
+    /// <param name="file">Её файл, если он известен: само окно называет себя не всегда.</param>
+    public static bool IsOf(HWND window, string app, string? file)
     {
-        uint id;
-        PInvoke.GetWindowThreadProcessId(window, &id);
-        return PathOf(id);
+        if (window.IsNull) return false;
+        if (AppOf(window) == app) return true;
+        uint id = ProcessOf(window);
+        return file is not null && Path.GetFileName(PathOf(id) ?? "").Equals(Path.GetFileName(file), StringComparison.OrdinalIgnoreCase) || app.Contains('!') && PackageOf(id) == app;
+    }
+
+    /// <summary>Работает ли программа из магазина, пусть и без окон.</summary>
+    public static bool IsPackageRunning(string app)
+    {
+        var all = System.Diagnostics.Process.GetProcesses();
+        bool isRunning = Array.Exists(all, its => PackageOf((uint)its.Id) == app);
+        foreach (var its in all) its.Dispose();
+        return isRunning;
+    }
+
+    /// <summary>Имя программы из магазина: его знает сам процесс.</summary>
+    static string? PackageOf(uint id)
+    {
+        var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, id);
+        if (process.IsNull) return null;
+        uint length = 256;
+        char* app = stackalloc char[(int)length];
+        bool isKnown = GetApplicationUserModelId((nint)process.Value, &length, app) == 0;
+        PInvoke.CloseHandle(process);
+        return isKnown ? new(app) : null;
     }
 
     public static string? PathOf(uint id)

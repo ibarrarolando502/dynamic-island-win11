@@ -31,14 +31,30 @@ public sealed record BrowserToast(string App, string Profile, string Site, bool 
     static bool IsName(string text) => text.Length <= 50 && text.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is ' ' or '-' or '_');
 
     /// <summary>То ли это окно браузера: в чужом профиле человек вошёл на сайт под другим именем.</summary>
-    /// <param name="window">Имя, под которым окно известно Windows: у обычного профиля «Chrome», у остальных «Chrome.UserData.Profile1».</param>
+    /// <param name="window">Имя, под которым окно известно Windows: у обычного профиля «Chrome», у остальных «Chrome.UserData.Profile1», у гостя «Chrome.UserData.GuestProfile».</param>
     /// <param name="profile">Пусто, если профиль неизвестен.</param>
-    public static bool IsOf(string window, string profile)
+    /// <param name="sender">Кого назвал отправителем слушатель: у сайта, установленного как программа, имя окна то же.</param>
+    public static bool IsOf(string window, string profile, string sender = "")
     {
         const string other = "Profile";
-        if (window.Length == 0 || profile.Length == 0) return true;
         string last = window[(window.LastIndexOf('.') + 1)..];
+        if (last is "GuestProfile" or "SystemProfile") return false; // гостю уведомлений не шлют, а второе — окно выбора профиля
+        if (window.Length == 0 || profile.Length == 0) return true;
+        // Сайт, установленный как программа, зовётся именем своего пакета, «web.whatsapp.com-…!App», и профиля в нём нет. Скорее всего, ставили его из обычного.
+        if (window.Contains('!')) return profile == "Default" || window == sender;
         return profile == "Default" ? !(last.StartsWith(other) && last[other.Length..].All(char.IsAsciiDigit)) : last == string.Concat(profile.Where(char.IsAsciiLetterOrDigit));
+    }
+
+    /// <summary>Другой ли это браузер, хотя файл у него зовётся так же: Chrome Canary, Edge Dev и Opera GX ставят рядом с обычными, и на сайты там вошли отдельно.</summary>
+    /// <param name="window">Имя, под которым окно известно Windows.</param>
+    /// <param name="app">Имя, под которым пришло уведомление.</param>
+    public static bool IsOther(string window, string app)
+    {
+        const int kinship = 5; // «Chrome» и «Chromium», «Opera…» и «OperaGX…»; а совсем разные имена не говорят ни о чём
+        string its = Edition(window), wanted = Edition(app);
+        return its != wanted && its.Length >= kinship && wanted.Length >= kinship && its[..kinship] == wanted[..kinship];
+
+        static string Edition(string name) => name.Contains('!') ? name.StartsWith(ToastContent.Edge + "Stable") ? "MSEdge" : "" : name.Split('.') is ["OperaSoftware", var opera, ..] ? opera : name.Split('.')[0];
     }
 
     /// <summary>То, что нужно передать браузеру.</summary>
@@ -62,6 +78,21 @@ public static class ToastChat
 
     /// <summary>Можно ли по этому адресу перейти.</summary>
     public static bool IsAddress(string chat) => chat.StartsWith("https://") || chat.StartsWith("discord://");
+
+    /// <summary>
+    /// Называет ли это имя сам разговор. Сайты ставят в метку и другое: одно слово на все уведомления сразу, а если метки нет, браузер придумывает её сам, каждый раз новую.
+    /// Версия A Telegram пишет номер сообщения.
+    /// </summary>
+    public static bool IsNamed(string chat)
+    {
+        if (IsAddress(chat)) return true;
+        if (chat.Split('#', 3) is not [var kind, var site, var tag] || site.EndsWith(".telegram.org") || site.EndsWith(".telegram.org/")) return false;
+        if (kind == "p") tag = tag.StartsWith('1') ? tag[1..] : ""; // см. BrowserToast.Read
+        return tag.Any(char.IsAsciiDigit) && !Guid.TryParse(tag, out _);
+    }
+
+    /// <summary>Могут ли два уведомления под одним заголовком быть об одном разговоре. Тёзок различают имена разговоров, если они есть у обоих.</summary>
+    public static bool MayBeSame(string a, string b) => a == b || !IsNamed(a) || !IsNamed(b);
 
     /// <summary>
     /// Telegram Web версии K метит уведомления так: «1_u123_456» — учётная запись, человек (u) или группа и канал (g, s, c), а за ними ключ доступа, который острову ни к чему.

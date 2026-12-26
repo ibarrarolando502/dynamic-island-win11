@@ -25,6 +25,7 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
     }
 
     public SoundDevice? Current { get; private set; }
+    public IReadOnlyList<SoundDevice> Items => _devices;
     public bool CanSwitch => _devices.Length > 1;
     public event Action? Changed;
 
@@ -40,8 +41,10 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
         var (devices, current) = Ask();
         if (devices.Length < 2) return;
         int at = Array.FindIndex(devices, device => device.Id == current);
-        Choose(devices[(at + 1) % devices.Length].Id);
+        SetMain(devices[(at + 1) % devices.Length].Id);
     }, isAnswered: true);
+
+    public void Choose(SoundDevice device) => Run(() => SetMain(device.Id), isAnswered: true);
 
     /// <param name="isAnswered">Сообщить, даже если всё осталось как было: о смене попросил человек, и он ждёт ответа.</param>
     void Run(Action action, bool isAnswered)
@@ -130,7 +133,7 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
 
     static bool HasBattery => PInvoke.GetSystemPowerStatus(out var status) && status.BatteryFlag is not (128 or 255); // 128 — батареи нет, 255 — неизвестно
 
-    static void Choose(string id)
+    static void SetMain(string id)
     {
         Guid client = new("870AF99C-171D-4F9E-AF0D-E63DF40C2BC9"), iid = new("F8679F50-850A-41CF-9C72-430F290290C8");
         void* instance = null;

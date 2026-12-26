@@ -39,14 +39,23 @@ static class ToastClick
     static readonly TimeSpan Patience = TimeSpan.FromSeconds(10);
     /// <summary>За столько миллисекунд программа, принявшая щелчок, успевает выйти вперёд.</summary>
     const int AnswerTime = 1500;
-    /// <summary>А за столько откликается закрытая: Windows сначала её запускает.</summary>
+    /// <summary>А за столько откликается закрытая: Windows сначала её запускает. Дольше остров ответа не ждёт.</summary>
     const int StartTime = 4000;
+    /// <summary>Но на медленном компьютере она запускается и дольше, и столько помощник ещё ждёт её сам. Больше нельзя: пока он жив, остров не обновить, а обновляется тот через полминуты после последнего движения мыши.</summary>
+    const int LateTime = 25000;
+    /// <summary>Если же она отказалась, открывать её самому острову стоит, только пока о щелчке ещё помнят: позже человек занят другим.</summary>
+    const int FreshTime = 12000;
+    /// <summary>За столько миллисекунд только что запущенная программа или браузер успевают показать своё первое окно.</summary>
+    const int ColdTime = 8000;
 
     /// <summary>Обрывает помощника, если тот завис.</summary>
     static Timer? s_patience;
 
     /// <summary>Щелчок уже передан или вкладка уже на виду. Что бы ни случилось после, открывать то же ещё раз нельзя.</summary>
     static volatile bool s_isDone;
+
+    /// <summary>То, что помощник доделывает, когда остров свой ответ уже получил.</summary>
+    static Action? s_rest;
 
     /// <param name="Id">Номер в центре уведомлений; 0, если его там уже нет.</param>
     /// <param name="CanPress">Окошко на экране, скорее всего, его.</param>
@@ -101,6 +110,10 @@ static class ToastClick
             if (s_isDone) result = ClickResult.Opened;
         }
         output.WriteByte((byte)result);
+        if (s_rest is null) return;
+        s_patience.Change(Timeout.Infinite, Timeout.Infinite);
+        try { s_rest(); }
+        catch (Exception e) { Log.Write("щелчок", $"доделать не вышло: {Log.Code(e)}"); } // чужая программа
     }
 
     static string[] ReadAll(BinaryReader reader)
@@ -166,38 +179,52 @@ static class ToastClick
 
     static bool OpenSite(Order its, string sender, string launch, BrowserToast? click)
     {
-        string site = its.Link.Length > 0 ? its.Link : click!.Site, chat = ToastChat.IsAddress(its.Chat) ? its.Chat : "";
+        // В самой строке сайт и чат названы точно, а в истории это бывает и догадка.
+        string site = click?.Site ?? its.Link, chat = click is null ? its.Chat : ToastChat.Of(sender, launch);
+        if (!ToastChat.IsAddress(chat)) chat = "";
         // Браузера может не быть в списке, а сайт бывает установлен как программа. Но своё окно они называют тем же именем, что и уведомление.
         string? program = ToastContent.BrowserOf(its.App) ?? BrowserWindow.ProgramOf(its.App) ?? (click is null ? null : ToastContent.BrowserOf(click.App));
         string address = chat.Length > 0 ? chat : site;
         // Там, где на сайт вошли, его и открывать; другой браузер — последнее средство.
-        if (program is null) return click is not null && ToastReceiver.Click(sender, launch) || Launch(NotificationService.InStartMenu(its.App)) || Launch(address);
+        if (program is null)
+        {
+            // Где лежит такой браузер, знает его ярлык. Через меню «Пуск» он открылся бы пустым: адреса Windows ему не передаёт.
+            string? file = ToastContent.IsBrowser(its.App) ? ToastReceiver.TargetOf(its.App) : null;
+            return click is not null && ToastReceiver.Click(sender, launch) || file is not null && Start(StartOf(file, its.Profile, address)) || Launch(NotificationService.InStartMenu(its.App)) || Launch(address);
+        }
 
-        string profile = click?.Profile ?? its.Profile;
-        var browser = Browser.Find(program, profile);
+        var browser = new Browser(program, click?.App ?? its.App, its.App, click?.Profile ?? its.Profile, its.Time);
         var target = new BrowserWindow.Target(site, chat, its.Talks);
         try
         {
-            var windows = BrowserWindow.All(program, profile);
+            var windows = browser.Windows();
             // Vivaldi ни вкладок, ни адреса не показывает: остаётся верить, что щелчок дошёл.
             bool isSilent = windows.Count > 0 && windows.TrueForAll(window => window.IsSilent);
             // Щелчок достанется странице, только если браузер с тех пор не закрывали; служебный поток сайта ответит и так.
-            // А Telegram свои уведомления убирает сам, едва на вкладку взглянут, поэтому к его чату ведёт адрес.
-            if ((chat.Length == 0 || isSilent) && click is not null && (!click.IsPage || browser.IsRunning && browser.StartedAt < its.Time))
+            bool canRepeat = click is not null && (!click.IsPage || browser.IsRunning && browser.StartedAt < its.Time);
+            // Telegram свои уведомления убирает сам, едва на вкладку взглянут, поэтому к его чату ведёт адрес.
+            if (canRepeat && (chat.Length == 0 || isSilent) && Repeat()) return true;
+            if (BrowserWindow.Find(windows, target) is { } window)
             {
-                s_isDone = browser.Run([BrowserToast.Argument + BrowserToast.LineOf(launch)]);
-                if (s_isDone && (isSilent || !browser.IsRunning)) return true;
-                bool isShown = BrowserWindow.Await(windows, program, profile, target, click.IsPage);
-                Log.Write("щелчок", $"щелчок передан браузеру, ответ есть: {isShown}");
-                if (isShown) return true;
-                s_isDone = false;
-            }
-            if (BrowserWindow.Show(windows, target) is { } window)
-            {
+                // Адреса этого окна не сменить: сайт установлен как программа. Но пока уведомление живо, к чату перейдёт и сама страница.
+                if (canRepeat && chat.Length > 0 && window.IsFixed && Repeat()) return true;
                 s_isDone = true;
+                window.Bring();
                 bool isThere = chat.Length > 0 && window.Go(chat);
                 Log.Write("щелчок", $"вкладка найдена, переход к чату: {isThere}");
                 return true;
+            }
+
+            bool Repeat()
+            {
+                bool wasRunning = browser.IsRunning;
+                if (!browser.Run([BrowserToast.Argument + BrowserToast.LineOf(launch)])) return false;
+                s_isDone = wasRunning;
+                bool isShown = isSilent || (wasRunning ? BrowserWindow.Await(windows, browser.Windows, target, click!.IsPage) : browser.Awaits());
+                Log.Write("щелчок", $"щелчок передан браузеру, ответ есть: {isShown}");
+                s_isDone = isShown;
+                if (!isShown) windows = browser.Windows(); // ответить он мог и чуть позже
+                return isShown;
             }
         }
         catch (Exception e) // окно как раз закрыли, браузер завис или запущен от имени администратора
@@ -209,33 +236,95 @@ static class ToastClick
         return browser.Open(address) || Launch(NotificationService.InStartMenu(its.App)) || Launch(address);
     }
 
-    /// <param name="File">Файл запущенного браузера, а если он не запущен, просто имя: где он лежит, знает Windows.</param>
-    /// <param name="Folder">Папка с профилями, если она не обычная: без неё запустился бы другой браузер, где человек никуда не вошёл.</param>
-    sealed record Browser(string File, bool IsRunning, string Profile, string? Folder, DateTime StartedAt)
+    /// <summary>Браузер, который прислал уведомление. С таким же файлом их может быть запущено и несколько.</summary>
+    sealed class Browser
     {
-        public static Browser Find(string program, string profile)
+        readonly string _program, _app, _sender, _profile;
+        readonly DateTime _sentAt;
+        uint[] _owners = [];
+        string? _folder; // с профилями, если она не обычная: без неё запустился бы другой браузер, где человек никуда не вошёл
+        string _file;    // а если он не запущен, просто имя: где он лежит, знает Windows
+
+        /// <param name="program">Файл браузера.</param>
+        /// <param name="app">Имя, под которым он известен Windows.</param>
+        /// <param name="sender">Кто прислал уведомление: сам браузер или сайт, установленный из него как программа.</param>
+        /// <param name="sentAt">Когда оно пришло.</param>
+        public Browser(string program, string app, string sender, string profile, DateTime sentAt)
         {
-            const string folder = "--user-data-dir=";
-            uint id = BrowserWindow.ProcessOf(program);
-            if (id == 0) return new(program, false, profile, null, default);
-            var startedAt = DateTime.MaxValue;
+            (_program, _app, _sender, _profile, _sentAt, _file) = (program, app, sender, profile, sentAt, program);
+            Look();
+        }
+
+        public bool IsRunning => _owners.Length > 0;
+        public DateTime StartedAt { get; private set; }
+
+        /// <returns>Видно ли хоть одно его окно.</returns>
+        bool Look()
+        {
+            var all = new List<(uint Id, bool IsShown, string? Folder, DateTime StartedAt)>();
+            foreach (var its in BrowserWindow.Owners(_program))
+            {
+                if (BrowserToast.IsOther(its.App, _app)) continue;
+                string[] words = WindowOwner.ArgumentsOf(its.Id);
+                string? folder = Array.Find(words, word => word.StartsWith("--user-data-dir="));
+                // Невидимый и тот, которым управляет другая программа, — это робот: человек туда не заходит.
+                bool isRobot = Array.Exists(words, word => word.StartsWith("--headless")) || folder is not null && (!its.IsShown || Array.Exists(words, word => word.StartsWith("--enable-automation") || word.StartsWith("--remote-debugging-")));
+                if (!isRobot) all.Add((its.Id, its.IsShown, folder, StartOf(its.Id)));
+            }
+            // Чьё уведомление, из него самого не видно. Windows отдала бы щелчок браузеру с обычной папкой, а запущенный позже уведомления прислать его точно не мог.
+            all = [.. all.OrderBy(its => its.Folder is not null).ThenBy(its => its.StartedAt > _sentAt)];
+            if (all is [{ Folder: null }, ..]) all.RemoveAll(its => its.Folder is not null && its.StartedAt > _sentAt);
+            _owners = [.. all.Select(its => its.Id)];
+            if (all is not [var first, ..]) return false;
+            (_folder, StartedAt, _file) = (first.Folder, first.StartedAt, WindowOwner.PathOf(first.Id) ?? _program);
+            return all.Exists(its => its.IsShown);
+        }
+
+        static DateTime StartOf(uint id)
+        {
             try
             {
                 using var process = Process.GetProcessById((int)id);
-                startedAt = process.StartTime.ToUniversalTime();
+                return process.StartTime.ToUniversalTime();
             }
-            catch (Exception e) when (e is Win32Exception or ArgumentException or InvalidOperationException) { } // запущен от имени администратора или как раз закрылся
-            return new(WindowOwner.PathOf(id) ?? program, true, profile, Array.Find(WindowOwner.ArgumentsOf(id), word => word.StartsWith(folder)), startedAt);
+            catch (Exception e) when (e is Win32Exception or ArgumentException or InvalidOperationException) { return DateTime.MaxValue; } // запущен от имени администратора или как раз закрылся
+        }
+
+        /// <summary>Его окна, как они есть сейчас.</summary>
+        public List<BrowserWindow> Windows()
+        {
+            Look();
+            return BrowserWindow.All(_owners, _program, _sender, _profile);
+        }
+
+        /// <summary>
+        /// Щелчок передан закрытому браузеру. По такой строке он запускается, но окна сам не открывает: это дело служебного потока сайта, а поток может и промолчать.
+        /// Тогда браузер тут же закрывается.
+        /// </summary>
+        /// <returns>false, если окно так и не появилось.</returns>
+        public bool Awaits()
+        {
+            s_patience?.Change(Patience + TimeSpan.FromMilliseconds(ColdTime), Timeout.InfiniteTimeSpan);
+            for (long end = Environment.TickCount64 + ColdTime; Environment.TickCount64 < end; Thread.Sleep(50))
+            {
+                if (Look()) return true;
+                if (s_started is not { HasExited: true }) continue;
+                if (!IsRunning(_program)) return false;
+                // Закрылся он потому, что передал щелчок другому: Edge держит наготове процесс без окон. Тому ещё нужно загрузить профиль.
+                s_started = null;
+                end = Math.Min(end, Environment.TickCount64 + StartTime);
+            }
+            return false;
         }
 
         /// <summary>Открывает сайт в том профиле, откуда пришло уведомление: там в него уже вошли.</summary>
-        public bool Open(string link) => Run(Profile.Length > 0 ? [$"--profile-directory={Profile}", link] : [link]);
+        public bool Open(string link) => Run(_profile.Length > 0 ? [$"--profile-directory={_profile}", link] : [link]);
 
         public bool Run(string[] arguments)
         {
-            var start = new ProcessStartInfo(File) { UseShellExecute = true };
-            foreach (string argument in Folder is null ? arguments : [Folder, .. arguments]) start.ArgumentList.Add(argument);
-            return Start(start);
+            var start = new ProcessStartInfo(_file) { UseShellExecute = true };
+            foreach (string argument in _folder is null ? arguments : [_folder, .. arguments]) start.ArgumentList.Add(argument);
+            return Start(start, isWatched: true);
         }
     }
 
@@ -243,35 +332,84 @@ static class ToastClick
 
     static bool OpenProgram(Order its, string sender, ToastContent? content)
     {
-        if (ToastChat.IsAddress(its.Chat) && Follow(its.Chat) || content is { IsLink: true } && Follow(content.Launch)) return true;
+        if (ToastChat.IsAddress(its.Chat) && IsOwn(its.Chat, its.App) && Follow(its.Chat) || content is { IsLink: true } && Follow(content.Launch)) return true;
         // Без строки программа не поймёт, о чём был щелчок: так пишут сделанные на Electron, и ответить они могут только самой Windows.
         if (content is not { Launch.Length: > 0 }) return Launch(NotificationService.InStartMenu(its.App));
+        bool isBrowser = ToastContent.IsBrowser(its.App) || its.App.StartsWith("Firefox"), isAccepted = false;
+        string? file = ToastReceiver.FileOf(sender);
         var before = PInvoke.GetForegroundWindow();
+        bool isInFront = WindowOwner.IsOf(before, its.App, file), hadWindow = isInFront || !isBrowser && HasWindow(), wasRunning = hadWindow || IsAlive();
+        long start = Environment.TickCount64;
         try
         {
             var click = Task.Run(() => ToastReceiver.Click(sender, content.Launch));
-            // Приёмник молчит — значит, Windows программу уже запустила и ждёт, пока та откликнется. Второй раз запускать её нельзя.
-            if (!click.Wait(StartTime)) return true;
+            if (!click.Wait(StartTime))
+            {
+                // Приёмник молчит — значит, Windows программу уже запустила и ждёт, пока та откликнется. Второй раз запускать её нельзя, но и уйти помощнику рано: строка до неё ещё не дошла.
+                Log.Write("щелчок", $"программа запускается, помощник её дождётся");
+                s_rest = () =>
+                {
+                    if (click.Wait(LateTime) && !click.Result && Environment.TickCount64 - start < FreshTime && !HasWindow()) Launch(NotificationService.InStartMenu(its.App));
+                };
+                return true;
+            }
             // «Принято» ещё не «открыто»: о чём было вчерашнее уведомление, программа могла и забыть. А вот браузеру лишний запуск — это лишнее окно.
-            if (click.Result && (IsBrowser(its.App) || Wait(() => PInvoke.GetForegroundWindow() != before))) return true;
+            isAccepted = click.Result;
+            if (isAccepted && (isBrowser || Wait(wasRunning ? AnswerTime : ColdTime))) return true;
         }
         catch (AggregateException e) { Log.Write("щелчок", $"приёмник не справился: {Log.Code(e.InnerException ?? e)}"); } // чужая программа
-        return Launch(NotificationService.InStartMenu(its.App));
+        return Launch(NotificationService.InStartMenu(its.App)) || isAccepted;
 
-        static bool IsBrowser(string app) => ToastContent.IsBrowser(app) || app.StartsWith("Firefox");
+        bool HasWindow() => WindowOwner.All().Exists(window => PInvoke.IsWindowVisible(window) && PInvoke.GetWindowTextLength(window) > 0 && ToastWindow.IsShown(window) && WindowOwner.IsOf(window, its.App, file));
 
-        static bool Wait(Func<bool> isDone)
+        // Работает ли программа, пусть и без окон. Если о ней ничего не известно, остров считает, что работает.
+        bool IsAlive() => file is not null ? IsRunning(file) : !its.App.Contains('!') || WindowOwner.IsPackageRunning(its.App);
+
+        // Если программа и так впереди, сообщение она покажет в том же окне. Иначе выйдет вперёд, а только что запущенная хотя бы откроет своё первое окно.
+        bool Wait(int time)
         {
-            for (long end = Environment.TickCount64 + AnswerTime; Environment.TickCount64 < end; Thread.Sleep(40))
-                if (isDone()) return true;
+            s_patience?.Change(Patience + TimeSpan.FromMilliseconds(ColdTime), Timeout.InfiniteTimeSpan);
+            long begin = Environment.TickCount64;
+            for (int i = 1; Environment.TickCount64 - begin < time; i++)
+            {
+                if (isInFront || PInvoke.GetForegroundWindow() != before || !hadWindow && HasWindow()) return true;
+                if (i % 8 == 0 && !IsAlive()) return false; // приняла щелчок и закрылась
+                Thread.Sleep(50);
+            }
             return false;
         }
     }
 
+    static bool IsRunning(string file)
+    {
+        var all = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(file));
+        foreach (var its in all) its.Dispose();
+        return all.Length > 0;
+    }
+
+    /// <summary>Той ли программе достанется адрес. Discord ставят и в двух видах сразу, обычном и пробном, а «discord://» открывает только один из них.</summary>
+    static bool IsOwn(string link, string app) =>
+        app.Split('.') is not ["com", "squirrel", var folder, ..] || Registry.GetValue($@"HKEY_CLASSES_ROOT\{link.Split(':')[0]}\shell\open\command", null, null) is not string command || command.Contains($@"\{folder}\", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Открывает адрес, как открыла бы и сама Windows. Но файлов и программ по чужой просьбе остров не запускает.</summary>
     /// <returns>false, если открыть его некому: программу уже удалили, а Windows предложила бы поискать другую.</returns>
     static bool Follow(string link) =>
-        Uri.TryCreate(link, UriKind.Absolute, out var its) && !its.IsFile && !its.IsUnc && Registry.GetValue(@"HKEY_CLASSES_ROOT\" + its.Scheme, "URL Protocol", null) is not null && Launch(link);
+        Uri.TryCreate(link, UriKind.Absolute, out var its) && !its.IsFile && !its.IsUnc && Registry.GetValue(@"HKEY_CLASSES_ROOT\" + its.Scheme, "URL Protocol", null) is not null
+            && Launch(link.Replace("\"", "%22")); // кавычка закончила бы адрес, и остальное программа приняла бы за свои параметры
+
+    /// <summary>
+    /// Помощник не справился, например потому, что браузер завис. Тогда остров открывает сайт без лишних вопросов: там, где на него вошли, а если это программа — её саму.
+    /// </summary>
+    /// <returns>false, если открывать нечего.</returns>
+    public static bool OpenPlainly(AppNotification its)
+    {
+        string address = ToastChat.IsAddress(its.Chat) ? its.Chat : its.Link, app = NotificationService.InStartMenu(its.AppId);
+        if (its.Link.Length == 0) return address.Length > 0 && IsOwn(address, its.AppId) && Follow(address) || Launch(app);
+        // Сайт, установленный как программа, открывать нужно ею же: в обычном браузере на него могли и не входить.
+        return ToastContent.BrowserOf(its.AppId) is { } program && Start(StartOf(program, its.Profile, address)) || its.AppId.Contains('!') && !ToastContent.IsBrowser(its.AppId) && Launch(app) || Launch(address) || Launch(app);
+    }
+
+    static ProcessStartInfo StartOf(string browser, string profile, string address) => new(browser, profile.Length > 0 ? [$"--profile-directory={profile}", address] : [address]) { UseShellExecute = true };
 
     static bool Launch(string target)
     {
@@ -279,12 +417,17 @@ static class ToastClick
         return Start(new(target) { UseShellExecute = true });
     }
 
+    /// <summary>Запущенное последним, если за ним ещё следят.</summary>
+    static Process? s_started;
+
     /// <returns>false, если открывать нечего.</returns>
-    static bool Start(ProcessStartInfo what)
+    static bool Start(ProcessStartInfo what, bool isWatched = false)
     {
         try
         {
-            Process.Start(what)?.Dispose();
+            var its = Process.Start(what);
+            if (isWatched) s_started = its;
+            else its?.Dispose();
             return true;
         }
         catch (Win32Exception e) // у программы нет ярлыка в меню «Пуск», или её успели удалить

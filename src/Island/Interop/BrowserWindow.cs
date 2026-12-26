@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Island.Core;
 using Island.Shell;
@@ -29,8 +28,10 @@ sealed unsafe class BrowserWindow
     }
 
     const string ClassName = "Chrome_WidgetWin_1";
+    /// <summary>У Vivaldi и вкладки, и адрес нарисованы страницей, а в страницы остров не заходит.</summary>
+    const string Vivaldi = "vivaldi.exe";
     // Роли и состояния частей окна, ROLE_SYSTEM_… и STATE_SYSTEM_….
-    const int Client = 10, Pane = 16, Grouping = 20, Toolbar = 22, Tab = 37, Text = 42, Button = 43, TabList = 60;
+    const int Frame = 9, Client = 10, Page = 15, Pane = 16, Grouping = 20, Toolbar = 22, Tab = 37, Text = 42, Button = 43, TabList = 60;
     const int Selected = 2, Focused = 4, ReadOnly = 0x40;
     const int TakeFocus = 1; // SELFLAG_TAKEFOCUS
     const uint ClientObject = unchecked((uint)-4); // OBJID_CLIENT
@@ -46,8 +47,6 @@ sealed unsafe class BrowserWindow
     /// <summary>А за столько — на перемену в самом окне. Обычно хватает и двадцати, но компьютер бывает занят.</summary>
     const int ReplyTime = 1500;
 
-    /// <summary>Так в имени окна отмечено, что оно приватное. Уведомлений в таких не бывает.</summary>
-    static readonly string[] s_private = ["(инкогнито)", "(Incognito)", "(InPrivate)"];
     static readonly VIRTUAL_KEY[] s_modifiers = [VIRTUAL_KEY.VK_SHIFT, VIRTUAL_KEY.VK_CONTROL, VIRTUAL_KEY.VK_MENU, VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_RWIN];
     /// <summary>«Сам этот предмет», а не одна из его частей.</summary>
     static readonly VARIANT s_self = Whole();
@@ -56,67 +55,81 @@ sealed unsafe class BrowserWindow
     readonly List<nint> _tabs = [];
     // Каким окно было, когда его прочли.
     readonly string _shown = "";
-    readonly bool _isPrivate, _isWhole;
+    readonly bool _isWhole, _isInterrupted;
+    readonly Privacy _privacy; // приватные в дело не идут совсем
     IAccessible* _address;
     int _partsLeft = MaxParts;
 
-    BrowserWindow(HWND window)
+    BrowserWindow(HWND window, string program)
     {
         _window = window;
         try
         {
             var type = IAccessible.IID_Guid;
-            void* whole;
-            if (PInvoke.AccessibleObjectFromWindow(window, ClientObject, &type, &whole).Failed) return;
-            string name = Read(((IAccessible*)whole)->get_accName(s_self));
-            _isPrivate = Array.Exists(s_private, mark => name.EndsWith(mark, StringComparison.OrdinalIgnoreCase));
-            if (_isPrivate) return;
-            Walk((IAccessible*)whole, 0);
+            void* its;
+            if (PInvoke.AccessibleObjectFromWindow(window, ClientObject, &type, &its).Failed) return;
+            var whole = (IAccessible*)its;
+            _privacy = PrivateWindow.Of(Read(whole->get_accName(s_self)), TitleOf(window), program);
+            if (_privacy == Privacy.Private) return;
+            Walk(whole, 0);
+            if (_tabs.Count == 0 && !program.Equals(Vivaldi, StringComparison.OrdinalIgnoreCase)) Dig(whole);
+            if (_privacy == Privacy.Unknown && _address is not null && PrivateWindow.IsReadable(Read(_address->get_accName(s_self)))) _privacy = Privacy.Open;
             _shown = Shown;
             _isWhole = _partsLeft > 0;
         }
-        catch (Exception e) { Log.Write("щелчок", $"окно прочитано не до конца: {Log.Code(e)}"); } // оно как раз перестраивается
+        catch (Exception e) // окно как раз перестраивается
+        {
+            _isInterrupted = true;
+            Log.Write("щелчок", $"окно прочитано не до конца: {Log.Code(e)}");
+        }
+    }
+
+    /// <summary>Если чтение оборвалось, пробует ещё: по половине вкладок остров решил бы, что нужной нет, и открыл бы вторую.</summary>
+    static BrowserWindow Look(HWND window, string program)
+    {
+        for (int i = 0; ; i++)
+        {
+            var its = new BrowserWindow(window, program);
+            if (!its._isInterrupted || i == 2) return its;
+            Thread.Sleep(40);
+        }
     }
 
     // ---- Поиск ----
 
-    /// <summary>Окна браузера, верхнее первым.</summary>
+    /// <summary>Окна браузера, самое подходящее первым.</summary>
+    /// <param name="owners">Его процессы, самый подходящий первым.</param>
     /// <param name="program">Файл браузера.</param>
+    /// <param name="sender">Кто прислал уведомление: у сайта, установленного как программа, окно зовётся так же.</param>
     /// <param name="profile">Профиль: в чужом человек вошёл на сайт под другим именем.</param>
-    public static List<BrowserWindow> All(string program, string profile) =>
-        [.. Windows(program).Where(window => PInvoke.IsWindowVisible(window) && PInvoke.GetWindowTextLength(window) > 0 && !PInvoke.IsHungAppWindow(window) && BrowserToast.IsOf(WindowOwner.AppOf(window), profile))
-            .Select(window => new BrowserWindow(window)).Where(window => !window._isPrivate)];
+    public static List<BrowserWindow> All(uint[] owners, string program, string sender, string profile) =>
+        [.. Windows().Select(window => (Window: window, Rank: Array.IndexOf(owners, WindowOwner.ProcessOf(window)), App: WindowOwner.AppOf(window)))
+            .Where(its => its.Rank >= 0 && IsShown(its.Window) && !PInvoke.IsHungAppWindow(its.Window) && BrowserToast.IsOf(its.App, profile, sender))
+            .OrderBy(its => its.Rank).ThenBy(its => its.App != sender)
+            .Select(its => Look(its.Window, program)).Where(window => window._privacy != Privacy.Private)];
 
-    /// <summary>Процесс, которому принадлежат окна браузера.</summary>
-    /// <returns>0, если браузер не запущен.</returns>
-    public static uint ProcessOf(string program)
-    {
-        uint id = 0;
-        if (Windows(program) is [var window, ..]) PInvoke.GetWindowThreadProcessId(window, &id);
-        return id;
-    }
+    /// <summary>Запущенная программа, у которой есть окна браузера.</summary>
+    /// <param name="IsShown">Видно ли хоть одно из них.</param>
+    /// <param name="App">Имя, под которым её окна известны Windows; пусто, если они его не называют.</param>
+    public sealed record Owner(uint Id, bool IsShown, string App);
+
+    /// <summary>Их бывает и несколько: рядом с обычным браузером живёт ещё один, со своей папкой профилей, а то и невидимый, которым управляет другая программа.</summary>
+    /// <param name="program">Файл браузера.</param>
+    /// <returns>Верхний первым.</returns>
+    public static List<Owner> Owners(string program) =>
+        [.. Windows().GroupBy(WindowOwner.ProcessOf).Where(its => Path.GetFileName(WindowOwner.PathOf(its.Key) ?? "").Equals(program, StringComparison.OrdinalIgnoreCase))
+            .Select(its => new Owner(its.Key, its.Any(IsShown), its.Where(IsShown).Select(WindowOwner.AppOf).OrderBy(app => app.Contains('!')).FirstOrDefault(app => app.Length > 0) ?? ""))];
 
     /// <summary>Файл программы, у которой есть окно с этим именем для Windows.</summary>
     /// <returns>null, если такого окна среди браузерных нет.</returns>
     public static string? ProgramOf(string app) =>
-        Windows(null).Where(window => PInvoke.IsWindowVisible(window) && WindowOwner.AppOf(window) is { Length: > 0 } its && (its == app || its.StartsWith(app + "."))).Select(WindowOwner.PathOf).Select(Path.GetFileName).FirstOrDefault(name => name is not null);
+        Windows().Where(window => PInvoke.IsWindowVisible(window) && WindowOwner.AppOf(window) is { Length: > 0 } its && (its == app || its.StartsWith(app + "."))).Select(WindowOwner.PathOf).Select(Path.GetFileName).FirstOrDefault(name => name is not null);
 
-    /// <summary>Сначала весь список, а читать окна потом: пока читаешь, они меняются местами.</summary>
-    /// <param name="program">Файл программы; null — любая.</param>
-    static HWND[] Windows(string? program)
+    static bool IsShown(HWND window) => PInvoke.IsWindowVisible(window) && PInvoke.GetWindowTextLength(window) > 0;
+
+    static IEnumerable<HWND> Windows()
     {
-        var all = new List<HWND>();
-        var list = GCHandle.Alloc(all);
-        PInvoke.EnumWindows(&Add, GCHandle.ToIntPtr(list));
-        list.Free();
-        return [.. all.Where(window => ClassOf(window) == ClassName && (program is null || WindowOwner.PathOf(window) is { } path && Path.GetFileName(path).Equals(program, StringComparison.OrdinalIgnoreCase)))];
-
-        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
-        static BOOL Add(HWND window, LPARAM list)
-        {
-            ((List<HWND>)GCHandle.FromIntPtr(list).Target!).Add(window);
-            return true;
-        }
+        return WindowOwner.All().Where(window => ClassOf(window) == ClassName);
 
         static string ClassOf(HWND window)
         {
@@ -126,19 +139,26 @@ sealed unsafe class BrowserWindow
         }
     }
 
-    /// <summary>Находит вкладку сайта, открывает её и выводит окно вперёд.</summary>
+    static string TitleOf(HWND window)
+    {
+        const int length = 512;
+        char* title = stackalloc char[length];
+        return new(title, 0, PInvoke.GetWindowText(window, title, length));
+    }
+
+    /// <summary>Находит вкладку сайта и открывает её. Само окно остаётся где было.</summary>
     /// <returns>null, если такой вкладки нет.</returns>
-    public static BrowserWindow? Show(List<BrowserWindow> all, Target target)
+    public static BrowserWindow? Find(List<BrowserWindow> all, Target target)
     {
         var tried = new HashSet<nint>();
+        // Сайт мог как раз сменить название на число непрочитанных: они чередуются раз в секунду. У Telegram оно почти всегда узнаётся и так.
+        bool isWorthWaiting = all.Exists(window => target.Chat.Length == 0 ? window._tabs.Count > 0 : window._tabs.Exists(tab => SiteTab.MayChange(NameOf(tab), target.Site)));
         var its = Pick(all, target, tried);
-        // Сайт мог как раз сменить название на число непрочитанных: они чередуются раз в секунду. У Telegram оно узнаётся и так.
-        for (int i = 0; i < 11 && its is null && target.Chat.Length == 0 && all.Exists(window => window._tabs.Count > 0); i++)
+        for (int i = 0; i < 11 && its is null && isWorthWaiting; i++)
         {
             Thread.Sleep(100);
             its = Pick(all, target, tried);
         }
-        its?.Bring();
         return its;
     }
 
@@ -147,14 +167,15 @@ sealed unsafe class BrowserWindow
     /// и щелчка она уже не ждёт. Браузер тогда открывает сайт ещё раз, с самого начала; такую вкладку остров закрывает и возвращается к прежней.
     /// </summary>
     /// <param name="before">Каким браузер был до щелчка.</param>
+    /// <param name="read">Читает его окна заново.</param>
     /// <param name="isPage">Уведомление показала сама страница. Служебный поток сайта новую вкладку открывает нарочно, и она нужная.</param>
     /// <returns>false, если на щелчок так ничего и не ответило.</returns>
-    public static bool Await(List<BrowserWindow> before, string program, string profile, Target target, bool isPage)
+    public static bool Await(List<BrowserWindow> before, Func<List<BrowserWindow>> read, Target target, bool isPage)
     {
         bool isShown = false;
         for (long start = Environment.TickCount64; Environment.TickCount64 - start < AnswerTime; Thread.Sleep(50))
         {
-            var all = All(program, profile);
+            var all = read();
             var shown = all.FindAll(window => SiteTab.IsAt(window.Shown, target.Site));
             if (shown.Count == 0)
             {
@@ -234,7 +255,8 @@ sealed unsafe class BrowserWindow
     {
         var (site, chat, _) = target;
         if (windows.Find(window => window.Fits(chat)) is { } ready) return ready; // адрес открытой вкладки виден и так
-        var spare = windows.Find(window => SiteTab.IsAt(window.Shown, site));
+        // Вкладка, где вошли под другой учётной записью, к названному чату не приведёт: для него откроется своя. А окно сайта, установленного как программа, одно на всё.
+        var spare = windows.Find(window => SiteTab.IsAt(window.Shown, site) && (chat.Length == 0 || window.IsFixed));
         nint spareTab = 0;
         if (spare is not null && chat.Length == 0) return spare;
 
@@ -247,7 +269,7 @@ sealed unsafe class BrowserWindow
             Log.Write("щелчок", $"вкладка по названию: {(isSite ? "та самая" : "другой сайт")}");
             if (isSite && (chat.Length == 0 || window.Fits(chat))) return window;
             // Адрес могли начать исправлять и бросить: тогда его не прочесть, и верить остаётся названию.
-            if ((isSite || likeness == SiteTab.Exact && !SiteTab.IsAddress(window.Shown)) && spare is null) (spare, spareTab) = (window, tab);
+            if ((isSite && window.IsFixed || likeness == SiteTab.Exact && !SiteTab.IsAddress(window.Shown)) && spare is null) (spare, spareTab) = (window, tab);
             if (before != 0) Select(before);
         }
         if (spareTab != 0) Select(spareTab);
@@ -272,7 +294,7 @@ sealed unsafe class BrowserWindow
     /// Windows пускает вперёд, только пока человек после щелчка не взялся за другое. Добиваться своего нельзя: он уже печатает, и конец его фразы достался бы чужому чату.
     /// Кнопка браузера на панели задач тогда просто мигнёт.
     /// </summary>
-    void Bring()
+    public void Bring()
     {
         if (PInvoke.IsIconic(_window)) PInvoke.ShowWindow(_window, SHOW_WINDOW_CMD.SW_RESTORE);
         if (!PInvoke.SetForegroundWindow(_window)) Log.Write("щелчок", $"вперёд Windows не пустила");
@@ -290,22 +312,37 @@ sealed unsafe class BrowserWindow
         string shown = Shown;
         if (SiteTab.IsOpen(shown, chat)) return true;
         if (SiteTab.Jump(shown, chat) is not { } address) return Stop("другой сайт или другая учётная запись");
-        if (IsFixed) return Stop("адрес этого окна не меняется");
+        if (IsFixed || _privacy != Privacy.Open) return Stop("адрес этого окна не меняется");
         // Фокус обязан стоять в адресной строке: иначе Enter достался бы странице, а в ней, может быть, недописанное сообщение.
-        _address->accSelect(TakeFocus, s_self);
-        if (!Wait(ReplyTime, () => HasFocus)) return Stop("адресная строка не берёт фокус");
-        if (SiteTab.Jump(Shown, chat) != address) return Stop("вкладку успели сменить"); // строка у всех вкладок одна
+        // Окно как раз выходит вперёд, а выйдя, возвращает фокус странице, поэтому просить приходится и не раз.
+        bool hasFocus = false;
+        for (int i = 0; i < 6 && !hasFocus; i++)
+        {
+            _address->accSelect(TakeFocus, s_self);
+            hasFocus = Wait(ReplyTime / 6, () => HasFocus);
+        }
+        if (!hasFocus) return Stop("адресная строка не берёт фокус");
+        if (SiteTab.Jump(Shown, chat) != address) return Leave("вкладку успели сменить"); // строка у всех вкладок одна
         string text = address + " "; // пробел в конце не даёт браузеру дописать адрес до похожего из истории
         SetText(text);
         if (!Wait(ReplyTime, () => Shown == text) || !HasFocus)
         {
             SetText(shown);
-            return Stop("адрес не принят");
+            return Leave("адрес не принят");
         }
-        // Нажатие адресовано окну, а не тому, кто сейчас впереди.
-        PInvoke.PostMessage(_window, PInvoke.WM_KEYDOWN, (nuint)VIRTUAL_KEY.VK_RETURN, 0x1C0001);
-        PInvoke.PostMessage(_window, PInvoke.WM_KEYUP, (nuint)VIRTUAL_KEY.VK_RETURN, unchecked((nint)0xC01C0001));
-        return Wait(ReplyTime, () => Shown != text) || Stop("страница не ответила");
+        Press(VIRTUAL_KEY.VK_RETURN, 0x1C);
+        return Wait(ReplyTime, () => Shown != text) || Leave("страница не ответила");
+
+        // Фокус так и стоит в адресной строке, и следующее, что наберут, попало бы в неё, а не в сообщение. Esc отдаёт его странице: первый раз отменяет набранное, второй уходит.
+        bool Leave(string why)
+        {
+            for (int i = 0; i < 2 && HasFocus; i++)
+            {
+                Press(VIRTUAL_KEY.VK_ESCAPE, 1);
+                Wait(200, () => !HasFocus);
+            }
+            return Stop(why);
+        }
 
         static bool Stop(string why)
         {
@@ -314,7 +351,46 @@ sealed unsafe class BrowserWindow
         }
     }
 
+    /// <summary>Нажатие адресовано окну, а не тому, кто сейчас впереди.</summary>
+    void Press(VIRTUAL_KEY key, nint scan)
+    {
+        PInvoke.PostMessage(_window, PInvoke.WM_KEYDOWN, (nuint)key, scan << 16 | 1);
+        PInvoke.PostMessage(_window, PInvoke.WM_KEYUP, (nuint)key, unchecked((nint)0xC0000001) | scan << 16);
+    }
+
     // ---- Части окна ----
+
+    /// <summary>
+    /// Пока фокус в поиске по странице или в другом окошке внутри окна, Chrome показывает специальным возможностям одно только это окошко. Но что лежит в такой-то точке, говорит и тогда,
+    /// а от найденного там ведёт дорога вверх, ко всему остальному окну.
+    /// </summary>
+    void Dig(IAccessible* whole)
+    {
+        // У свёрнутого точек нет, а на весь экран развёрнута сама страница: ни вкладок, ни рамки там нет, и точка попала бы в неё.
+        const nint caption = (nint)WINDOW_STYLE.WS_CAPTION;
+        if (PInvoke.IsIconic(_window) || (PInvoke.GetWindowLongPtr(_window, WINDOW_LONG_PTR_INDEX.GWL_STYLE) & caption) != caption) return;
+        int left, top, width, height;
+        whole->accLocation(&left, &top, &width, &height, s_self);
+        var way = new List<nint>();
+        for (nint part = AsPart(whole->accHitTest(left + width / 2, top + 6)); part != 0 && way.Count < MaxDepth && RoleOf((IAccessible*)part) != Frame; part = ParentOf((IAccessible*)part)) way.Add(part);
+        if (way.Exists(part => RoleOf((IAccessible*)part) == Page)) return;
+        for (int i = way.Count - 1; i >= 0 && _tabs.Count == 0; i--)
+        {
+            var before = _address;
+            _address = null; // то, что нашлось раньше, — поле самого поиска
+            Walk((IAccessible*)way[i], 0);
+            if (_tabs.Count == 0) _address = before;
+        }
+        if (_tabs.Count > 0) Log.Write("щелчок", $"вкладки были спрятаны за окошком внутри окна");
+    }
+
+    static nint ParentOf(IAccessible* part)
+    {
+        var parent = part->accParent;
+        var type = IAccessible.IID_Guid;
+        void* its;
+        return parent is not null && parent->QueryInterface(&type, &its).Succeeded ? (nint)its : 0;
+    }
 
     void Walk(IAccessible* whole, int depth)
     {
@@ -339,21 +415,21 @@ sealed unsafe class BrowserWindow
         var all = new VARIANT[count];
         fixed (VARIANT* its = all) PInvoke.AccessibleChildren(whole, 0, count, its, &found).ThrowOnFailure();
         return [.. all.Take(found).Select(AsPart).Where(part => part != 0)];
-
-        static nint AsPart(VARIANT its)
-        {
-            if (its.Anonymous.Anonymous.vt != VARENUM.VT_DISPATCH) return 0;
-            var type = IAccessible.IID_Guid;
-            void* part;
-            return its.Anonymous.Anonymous.Anonymous.pdispVal->QueryInterface(&type, &part).Succeeded ? (nint)part : 0;
-        }
     }
 
-    /// <summary>Можно ли перейти к чату прямо в открытой вкладке.</summary>
-    bool Fits(string chat) => chat.Length > 0 && SiteTab.Jump(Shown, chat) is not null && !IsFixed;
+    static nint AsPart(VARIANT its)
+    {
+        if (its.Anonymous.Anonymous.vt != VARENUM.VT_DISPATCH) return 0;
+        var type = IAccessible.IID_Guid;
+        void* part;
+        return its.Anonymous.Anonymous.Anonymous.pdispVal->QueryInterface(&type, &part).Succeeded ? (nint)part : 0;
+    }
+
+    /// <summary>Можно ли перейти к чату прямо в открытой вкладке. Если неясно, не приватное ли это окно, нельзя: там вошли, может быть, под другим именем.</summary>
+    bool Fits(string chat) => chat.Length > 0 && _privacy == Privacy.Open && SiteTab.Jump(Shown, chat) is not null && !IsFixed;
 
     /// <summary>Сайт установлен как программа: адрес своего окна он держит при себе и менять не даёт.</summary>
-    bool IsFixed => _address is null || (StateOf(_address) & ReadOnly) != 0;
+    public bool IsFixed => _address is null || (StateOf(_address) & ReadOnly) != 0;
 
     /// <summary>То, что стоит в адресной строке; пусто, если её нет.</summary>
     string Shown => _address is null ? "" : Read(_address->get_accValue(s_self));

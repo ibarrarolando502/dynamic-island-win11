@@ -49,6 +49,8 @@ sealed class App : IDisposable
     const double WordTime = 1;
     /// <summary>Мессенджеры убирают свои уведомления через секунду-другую, даже если их никто не видел. О пришедшем так недавно остров всё равно скажет.</summary>
     const double WithdrawnTime = 10;
+    /// <summary>Столько секунд программа может открывать звонок, по которому щёлкнули. Если он висит и после, на него так и не ответили, и остров покажет его снова.</summary>
+    const double AnswerTime = 6;
     /// <summary>За столько секунд становится ясно, обычное это уведомление или ждёт ответа.</summary>
     const double AwaitTime = 9;
     /// <summary>Слушатель и окошко Windows сообщают об одном и том же уведомлении не дальше стольких секунд друг от друга.</summary>
@@ -110,8 +112,10 @@ sealed class App : IDisposable
     bool _showsNotifications;
     CardKind _lastCard;
     Vector2? _filesPressedAt; // нажали на стопку файлов: сейчас её либо потянут, либо отпустят
+    CardKind? _aimed; // курсор пришёл на ту часть острова, где лежат файлы или идёт отсчёт: раскроются они; null — на остальном
     double _panelClosedAt = double.NegativeInfinity, _slippedAt = double.NegativeInfinity, _barsStep, _barsDue;
     bool _isCalled; // раскрытую карточку открыли клавишей, а не мышью
+    bool _isAimedCard; // её открыло своё место на острове, и на остальном она вспоминаться не должна
     bool _isHiddenByUser, _isListening, _isDropping;
     bool _isGreeting; // остров ещё не рассказал о себе, а показаться ему пока негде
     bool _isAwaited, _isNearDrag, _isForeignDrag; // что-то тащат и остров вышел навстречу; файлы уже рядом с ним; ждать больше нечего: это не файлы или их уже положили
@@ -313,7 +317,9 @@ sealed class App : IDisposable
             }
             if (view is PanelView opened)
             {
-                opened.Open(_called ?? CardFor(before, now), now);
+                var card = _called ?? CardFor(before, now);
+                _isAimedCard = _called is null && _aimed is not null; // после выбора: он смотрит ещё на прежнюю
+                opened.Open(card, now);
                 if (before == IslandMode.Peek && _peek.Kind == PeekKind.Reminder && opened.Card is CalendarCard calendar) // карточка могла запомнить совсем другой день
                 {
                     if (_peek.Day is { } day) calendar.Choose(day, isAnimated: false);
@@ -343,7 +349,8 @@ sealed class App : IDisposable
         IslandMode.Peek when _peek.Card is { } card => card,
         IslandMode.TimerDone => CardKind.Timer,
         IslandMode.Job => CardKind.Files,
-        _ when now - _slippedAt < CardMemory && _lastCard is not (CardKind.Files or CardKind.Notifications or CardKind.Favorites or CardKind.Tips) => _lastCard, // курсор соскользнул и вернулся. А файлы открывает только щелчок по их стопке: наводят курсор на плеер или часы
+        IslandMode.Rest or IslandMode.Media or IslandMode.Timer when _aimed is { } card && (card == CardKind.Files ? _services.Shelf.Items.Count > 0 : _timer.IsActive) => card, // у файлов и отсчёта на острове свои места, а остальное — плеера или календаря
+        _ when now - _slippedAt < CardMemory && !_isAimedCard && _lastCard is not (CardKind.Files or CardKind.Notifications or CardKind.Favorites or CardKind.Tips) => _lastCard, // курсор соскользнул и вернулся
         IslandMode.Timer => CardKind.Timer,
         IslandMode.Media => CardKind.Player,
         _ => _services.Media.Current is { IsPlaying: true } ? CardKind.Player : CardKind.Calendar,
@@ -731,24 +738,22 @@ sealed class App : IDisposable
 
     Card CreateCard(CardKind kind) => kind switch
     {
-        CardKind.Player => new PlayerCard(_painter, _services.Media, _services.Devices, _services.Favorites) 
-        {
-            ChangeVolume = ChangeVolume,
-            Say = (icon, text) => Panel?.ShowNote(icon, text, Clock.Now + SayLineTime),
-            OpenFavorites = () => Open(CardKind.Favorites, Clock.Now),
-        },
-        CardKind.Timer => new TimerCard(_painter, _timer, _settings, TakeKeyboard),
+        CardKind.Player => new PlayerCard(_painter, _services.Media, _services.Devices) { ChangeVolume = ChangeVolume, Say = Note },
+        CardKind.Timer => new TimerCard(_painter, _timer, _settings, TakeKeyboard, CloseCard),
         CardKind.Files => new FilesCard(_painter, _services.Shelf, _services.Jobs, DragOut, TakeKeyboard),
         CardKind.System => new SystemCard(_painter, _services.Monitor),
-        CardKind.Favorites => new FavoritesCard(_painter, _services.Favorites, track =>
+        CardKind.Favorites => new FavoritesCard(_painter, _services.Favorites, _services.Media, track =>
         {
             _services.Actions.Search($"{track.Artist} {track.Title}".Trim());
             CloseCard();
-        }),
+        }) { Say = Note },
         CardKind.Notifications => new NotificationsCard(_painter, _services.Notifications, EnableNotifications, CloseCard),
         CardKind.Tips => new TipsCard(_painter, _settings.Keys, _services.Notifications, EnableNotifications, CloseCard),
         _ => new CalendarCard(_painter, _services.Calendar, _services.Holidays, _phrase, TakeKeyboard, text => Clipboard.WriteText(_window.Hwnd, text), Refresh),
     };
+
+    /// <summary>Короткий ответ у нижнего края раскрытой карточки.</summary>
+    void Note(string icon, string text) => Panel?.ShowNote(icon, text, Clock.Now + NoteTime);
 
     /// <summary>Собирает картинку заново под текущий масштаб экрана.</summary>
     Stage CreateStage()
@@ -827,7 +832,13 @@ sealed class App : IDisposable
         bool entered = !_model.IsPointerOver;
         _model.PointerEnter(Clock.Now);
         bool changed = _model.Mode == IslandMode.Panel && Panel!.PointerMoved(_stage.ToContent(point));
-        entered |= _model.Linger(_filesPressedAt is not null || IsOverFiles(point), Clock.Now); // сошли со стопки файлов: ожидание началось сначала
+        if (_model.Mode != IslandMode.Panel && AimAt(point) is var aimed && aimed != _aimed) // перешли на другую часть острова, и карточка нужна другая
+        {
+            _aimed = aimed;
+            _model.Restart(Clock.Now);
+            entered = true;
+        }
+        entered |= _model.Linger(_filesPressedAt is not null || !_drop.AcceptsDrop, Clock.Now); // пока стопку держат или уносят, карточка не должна выскочить из-под руки
         if (_filesPressedAt is { } start && Vector2.Distance(point, start) >= DragDistance)
         {
             _filesPressedAt = null;
@@ -840,8 +851,9 @@ sealed class App : IDisposable
 
     void OnPointerPressed(Vector2 point)
     {
-        if (_model.Mode == IslandMode.Panel) Panel!.PointerPressed(_stage.ToContent(point));
-        else if (IsOverFiles(point))
+        if (_model.Mode != IslandMode.Panel) _aimed = AimAt(point); // капсула могла сменить ширину и под неподвижным курсором
+        if (_model.Mode == IslandMode.Panel && !HasSlippedFromStack) Panel!.PointerPressed(_stage.ToContent(point));
+        else if (_model.Mode == IslandMode.Panel || _aimed == CardKind.Files)
         {
             _filesPressedAt = point;
             _model.Linger(true, Clock.Now);
@@ -854,8 +866,19 @@ sealed class App : IDisposable
         Refresh();
     }
 
-    /// <summary>Курсор над стопкой файлов на свёрнутом острове. Задвинутый за край, он её не показывает.</summary>
-    bool IsOverFiles(Vector2 point) => !_model.IsTucked && _model.Mode != IslandMode.Hidden && ViewFor(_model.Mode) is QuietView view && view.IsOverFiles(_stage.ToContent(point));
+    /// <summary>У файлов и отсчёта на свёрнутом острове свои места. Когда он задвинут за край, отсчёта не видно, и целиться в него нечем.</summary>
+    CardKind? AimAt(Vector2 point)
+    {
+        if (_model.Mode == IslandMode.Hidden || ViewFor(_model.Mode) is not QuietView view) return null;
+        var at = _stage.ToContent(point);
+        return view.IsOverFiles(at, _model.IsTucked) ? CardKind.Files : !_model.IsTucked && view.IsOverTimer(at) ? CardKind.Timer : null;
+    }
+
+    /// <summary>
+    /// Стопку хотели взять, но карточка с файлами успела раскрыться раньше, чем нажали. Нажатие всё равно относится к стопке: потянут — унесут всю.
+    /// А если остров был задвинут за край, стопки никто не видел: целились во вкладку под ним.
+    /// </summary>
+    bool HasSlippedFromStack => _aimed == CardKind.Files && !_windows.IsCovered && Panel!.Current == CardKind.Files && Panel.IsFresh(Clock.Now);
 
     void OnPointerReleased(Vector2 point)
     {
@@ -868,7 +891,7 @@ sealed class App : IDisposable
         Refresh();
     }
 
-    /// <summary>Щёлкнули по стопке файлов на капсуле.</summary>
+    /// <summary>Щёлкнули по стопке файлов на капсуле. Если карточка с ними уже раскрылась сама, ничего не меняется.</summary>
     void OpenFiles()
     {
         _called = CardKind.Files;
@@ -879,8 +902,8 @@ sealed class App : IDisposable
     /// <summary>Правый щелчок значит что-то только на файлах: остров спрашивает, что с ними сделать.</summary>
     void OnRightClicked(Vector2 point)
     {
-        if (_model.Mode == IslandMode.Panel) Panel!.RightClicked(_stage.ToContent(point));
-        else if (IsOverFiles(point))
+        if (_model.Mode == IslandMode.Panel && !HasSlippedFromStack) Panel!.RightClicked(_stage.ToContent(point));
+        else if (_model.Mode == IslandMode.Panel || AimAt(point) == CardKind.Files)
         {
             _filesPressedAt = null;
             OpenFiles();
@@ -892,7 +915,7 @@ sealed class App : IDisposable
 
     void OnPointerLeft()
     {
-        _filesPressedAt = null;
+        (_filesPressedAt, _aimed) = (null, null);
         _model.PointerLeave(Clock.Now);
         Panel?.PointerLeft();
         Refresh();
@@ -1208,10 +1231,10 @@ sealed class App : IDisposable
     void OpenNotification()
     {
         if (_shown is not null) _services.Notifications.Open(_shown);
-        if (_awaited is not null && _shown?.Id == _awaited.Id)
+        if (_shown is { IsWaiting: true } || _awaited is not null && _shown?.Id == _awaited.Id) // по звонку щёлкнули, может быть, раньше, чем остров понял, что окошко само не уйдёт
         {
-            _awaited = null; // на звонок отвечают уже в самой программе
-            _toasts.CheckAgain();
+            if (_awaited?.Id == _shown!.Id) _awaited = null; // отвечают на него уже в самой программе
+            _toasts.CheckAgain(AnswerTime);
         }
         HideNotification();
     }

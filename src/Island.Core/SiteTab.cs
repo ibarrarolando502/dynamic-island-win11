@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Island.Core;
 
 /// <summary>
@@ -30,11 +32,12 @@ public static class SiteTab
     public static int Likeness(string title, string site, string[] talks)
     {
         if (!Uri.TryCreate(site, UriKind.Absolute, out var link)) return 0;
-        string host = link.Host;
+        string host = Readable(link);
         bool isTelegram = host.EndsWith(".telegram.org");
-        if (isTelegram && title.Contains("Telegram: ")) return 0; // «Telegram: Contact @durov» — страница t.me
+        title = title.Replace('\u00A0', ' ');
+        if (isTelegram && IsInvitation(title)) return 0;
         var pieces = Split(title);
-        int best = pieces.Exists(piece => talks.Contains(piece.Text)) || host == "mail.google.com" && pieces.Exists(piece => IsMail(piece.Text)) ? Inside : 0;
+        int best = pieces.Exists(piece => talks.Contains(piece.Text)) || talks.Any(talk => IsNamed(title, talk)) || host == "mail.google.com" && pieces.Exists(piece => IsMail(piece.Text)) ? Inside : 0;
         string[]? names = Array.Find(s_names, known => host == known.Site || host.EndsWith("." + known.Site)).Names;
         if (names is not null)
         {
@@ -50,6 +53,30 @@ public static class SiteTab
             if (parts[..^1].Any(part => Likeness(pieces, part) > 0)) best = Math.Max(best, Vague);
         }
         return isTelegram ? Math.Max(best, pieces.Select(Unread).DefaultIfEmpty().Max()) : best;
+    }
+
+    /// <summary>«Telegram: Contact @durov» — страница t.me. А «Telegram: воспроизводится аудио» дописал браузер.</summary>
+    static bool IsInvitation(string title)
+    {
+        const string start = "Telegram: ";
+        int next = title.IndexOf(start, StringComparison.Ordinal) + start.Length;
+        return next >= start.Length && next < title.Length && char.IsUpper(title[next]);
+    }
+
+    // Чем браузер отделяет название от своих слов. Есть здесь и то, что дописывает сам сайт: число непрочитанных впереди.
+    static readonly string[] s_before = ["\"", " – ", " - ", ": ", ") ", "• "], s_after = ["\"", " – ", " - ", ": ", " — ", " входит в группу ", ", включена запись "];
+
+    /// <summary>Названа ли вкладка именем разговора. Искать его нужно целиком: и в нём самом бывают тире, двоеточие и кавычки.</summary>
+    static bool IsNamed(string title, string talk)
+    {
+        talk = talk.Replace('\u00A0', ' ').Trim();
+        if (talk.Length == 0) return false;
+        for (int at = -1; (at = title.IndexOf(talk, at + 1, StringComparison.Ordinal)) >= 0;)
+        {
+            string before = title[..at].TrimStart(), after = title[(at + talk.Length)..].TrimEnd();
+            if ((before.Length == 0 || Array.Exists(s_before, mark => before.EndsWith(mark, StringComparison.Ordinal))) && (after.Length == 0 || Array.Exists(s_after, mark => after.StartsWith(mark, StringComparison.Ordinal)))) return true;
+        }
+        return false;
     }
 
     static int Likeness(List<Piece> pieces, string name)
@@ -68,12 +95,27 @@ public static class SiteTab
 
     /// <summary>
     /// Непрочитанные Telegram пишет вместо названия, и раз в секунду они меняются местами: «2 уведомления». Языков у него много, но число и слово стоят в любом.
-    /// А за ними бывает и приписка браузера: «2 уведомления — закреплено», «2 уведомления входит в группу Чаты».
+    /// А за ними бывает и приписка браузера: «2 уведомления — закреплено», «2 уведомления входит в группу Чаты», «2 уведомления, включена запись с микрофона».
     /// </summary>
-    static int Unread(Piece piece) =>
-        piece.Text.Split(' ') is [var count, var word, .. var rest] && count.Length > 0 && count.All(char.IsAsciiDigit) && word.All(char.IsLetter)
-            ? word.StartsWith("уведомлен", StringComparison.OrdinalIgnoreCase) || word.StartsWith("notification", StringComparison.OrdinalIgnoreCase) ? Count : rest is [] or ["—", ..] ? Vague : 0
-            : 0;
+    static int Unread(Piece piece)
+    {
+        if (piece.Text.Split(' ') is not [var count, var word, .. var rest] || count.Length == 0 || !count.All(char.IsAsciiDigit)) return 0;
+        bool isRecording = word.EndsWith(',') && rest is ["включена", "запись", ..]; // идёт звонок
+        if (isRecording) word = word[..^1];
+        if (!word.All(char.IsLetter)) return 0;
+        return word.StartsWith("уведомлен", StringComparison.OrdinalIgnoreCase) || word.StartsWith("notification", StringComparison.OrdinalIgnoreCase) ? Count : rest is [] or ["—", ..] || isRecording ? Vague : 0;
+    }
+
+    /// <summary>
+    /// Не счётчик ли это непрочитанных на языке, где число и слово стоят иначе: «2 ta bildirishnoma», «알림 2개». Открывать такую вкладку наугад не стоит, но через секунду
+    /// название у неё сменится обычным, и этого можно подождать.
+    /// </summary>
+    public static bool MayChange(string title, string site) =>
+        Uri.TryCreate(site, UriKind.Absolute, out var link) && link.Host.EndsWith(".telegram.org") && Split(title).Exists(piece =>
+            piece.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries) is { Length: 2 or 3 } words && words.Count(word => char.IsAsciiDigit(word[0])) == 1 && words.All(word => word.All(char.IsLetterOrDigit)) && !words.Intersect(s_units).Any());
+
+    /// <summary>Сколько памяти занимает вкладка, браузер дописывает к названию сам: «Новости – Использование памяти – 117 МБ».</summary>
+    static readonly string[] s_units = ["КБ", "МБ", "ГБ", "KB", "MB", "GB"];
 
     /// <summary>«Входящие (3) – a@company.ru – Почта Company»: у почты предприятий имя своё.</summary>
     static bool IsMail(string text) => !text.Contains(' ') && text.IndexOf('@') is > 0 and var at && text.IndexOf('.', at) > 0;
@@ -90,7 +132,7 @@ public static class SiteTab
         var pieces = new List<Piece>();
         bool isOwn = true;
         // Длинное тире ставят уже сами сайты: «26 декабря — Календарь».
-        foreach (string text in title.Replace('\u00A0', ' ').Split(["\"", " – ", " - ", ": "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        foreach (string text in title.Replace('\u00A0', ' ').Split(["\"", " – ", " - ", ": "], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)) // чужие имена на этих же знаках распадутся, поэтому их ищет IsNamed
         {
             int at = text.StartsWith('(') ? text.IndexOf(") ", StringComparison.Ordinal) : -1;
             string piece = text[(at < 0 ? 0 : at + 1)..].TrimStart('•', '*', '·', '●', ' ');
@@ -130,7 +172,15 @@ public static class SiteTab
         return Uri.TryCreate(text.Contains("://") ? text : "https://" + text, UriKind.Absolute, out var link) && link.Scheme is "https" or "http" ? link : null;
     }
 
-    static string Host(Uri link) => link.Authority.StartsWith("www.") ? link.Authority[4..] : link.Authority;
+    /// <summary>Сайт в той записи, в которой его можно сравнивать: «почта.рф» браузер показывает буквами, а в уведомлении пишет «xn--80a1acny.xn--p1ai».</summary>
+    static string Host(Uri link) => (link.IdnHost.StartsWith("www.") ? link.IdnHost[4..] : link.IdnHost) + (link.IsDefaultPort ? "" : $":{link.Port}");
+
+    /// <summary>А это та, в которой его имя ищут в названии вкладки.</summary>
+    static string Readable(Uri link)
+    {
+        try { return new IdnMapping().GetUnicode(link.IdnHost); }
+        catch (ArgumentException) { return link.Host; } // в адресе бывает что угодно
+    }
 
     static string AccountOf(Uri link) => link.Query.TrimStart('?').Split('&').FirstOrDefault(part => part.StartsWith(Account + "="))?[(Account.Length + 1)..] is { Length: > 0 } its ? its : "1";
 }

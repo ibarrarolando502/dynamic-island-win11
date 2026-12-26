@@ -13,6 +13,8 @@ public interface IMediaService
     void Next();
     void Previous();
     void Seek(TimeSpan position);
+    /// <summary>Включает повтор трека или выключает.</summary>
+    void ToggleRepeat();
 }
 
 public interface IVolumeService
@@ -34,13 +36,36 @@ public interface IVolumeService
 
 public enum SoundDeviceKind { Speakers, Headphones, Monitor, Laptop }
 
-public sealed record SoundDevice(string Id, string Name, SoundDeviceKind Kind);
+/// <param name="Name">Полное имя, какое пишет Windows: «Динамики (Realtek(R) Audio)».</param>
+public sealed record SoundDevice(string Id, string Name, SoundDeviceKind Kind)
+{
+    /// <summary>
+    /// Что это и чьё. «Динамиками» Windows зовёт и колонки, и выходы, в которых тишина, поэтому различить их можно только по второму.
+    /// Скобки бывают и внутри скобок, поэтому ищется та, которую закрывает последняя.
+    /// </summary>
+    public (string What, string Whose) Parts
+    {
+        get
+        {
+            string name = Name.Trim();
+            if (!name.EndsWith(')')) return (name, "");
+            for (int at = name.Length - 1, depth = 0; at > 0; at--)
+            {
+                depth += name[at] switch { ')' => 1, '(' => -1, _ => 0 };
+                if (depth == 0) return (name[..at].TrimEnd(), name[(at + 1)..^1].Trim());
+            }
+            return (name, "");
+        }
+    }
+}
 
 /// <summary>Куда идёт звук.</summary>
 public interface ISoundDevices
 {
     /// <summary>null, пока о нём не спрашивали или если устройств нет.</summary>
     SoundDevice? Current { get; }
+    /// <summary>Все, на которые звук можно перевести, в том же порядке, что и у Windows.</summary>
+    IReadOnlyList<SoundDevice> Items { get; }
     bool CanSwitch { get; }
     event Action? Changed;
 
@@ -48,9 +73,11 @@ public interface ISoundDevices
     void Load();
     /// <summary>Переводит звук на следующее устройство по кругу.</summary>
     void Next();
+    /// <summary>Переводит звук на это устройство.</summary>
+    void Choose(SoundDevice device);
 }
 
-/// <summary>Треки, отмеченные звёздочкой. Отдать своё «нравится» плееры Windows не умеют, поэтому список ведёт сам остров.</summary>
+/// <summary>Сохранённые треки. Отдать своё «нравится» плееры Windows не умеют, поэтому список ведёт сам остров.</summary>
 public interface IFavorites
 {
     /// <summary>Новые первыми.</summary>

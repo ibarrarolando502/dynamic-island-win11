@@ -100,9 +100,9 @@ sealed class FilesCard : Card
         ShowEmpty(items.Count == 0);
 
         if (job is not null) _line.Set(job);
-        Reveal(_offers, _asked is not null);
+        if (_offers.IsShown != (_asked is not null)) _offers.Reveal(_asked is not null);
         _offers.Update(now);
-        Reveal(_line, job is not null);
+        if (_line.IsShown != (job is not null)) _line.Reveal(job is not null);
         int rows = _asked is not null ? _offers.Rows : job is not null ? 1 : 0;
         Height = rows == 0 ? QuietHeight : RowsTop + rows * RowStep + RowsBottom;
         return Never;
@@ -120,14 +120,6 @@ sealed class FilesCard : Card
             _back.Set($"Вернуть {DayText.Count(_removed.Count, "файл", "файла", "файлов")}", Palette.Ink);
         }
         _back?.Show(canRestore);
-    }
-
-    void Reveal(Section part, bool isShown)
-    {
-        if (part.IsShown == isShown) return;
-        part.Show(isShown);
-        // Слова ждут, пока остров подрастёт, а исчезают сразу: им уже негде стоять.
-        Painter.Compositor.Fade(part.Visual, isShown ? 1 : 0, isShown ? 180 : 90, delay: isShown ? 60 : 0);
     }
 
     static void Hide(Section part)

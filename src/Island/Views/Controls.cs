@@ -79,14 +79,16 @@ sealed class Button : Control
 {
     readonly Compositor _compositor;
     readonly CompositionColorBrush _background;
-    readonly TextLabel _label;
+    readonly TextLabel? _label;
+    readonly CompositionColorBrush? _drawn; // чем нарисован значок, которого нет в шрифте
     readonly ButtonLook _look;
     readonly Action _click;
-    Color? _accent;
+    Color? _accent, _ink;
     string _content = "";
     bool _isOver, _isPressed;
 
-    public Button(Painter painter, Vector2 position, Vector2 size, TextStyle style, ButtonLook look, Action click) : base(position, size)
+    /// <param name="draw">Рисует значок, которого нет в шрифте.</param>
+    public Button(Painter painter, Vector2 position, Vector2 size, TextStyle style, ButtonLook look, Action click, Func<CompositionBrush, Visual>? draw = null) : base(position, size)
     {
         (_compositor, _look, _click) = (painter.Compositor, look, click);
         _background = _compositor.CreateColorBrush(Background);
@@ -96,9 +98,9 @@ sealed class Button : Control
         container.CenterPoint = new(size / 2, 0);
         var shape = painter.CreateSprite(_background, Vector2.Zero, size);
         shape.Clip = painter.CreateRoundClip(size, size.Y / 2);
-        _label = new(painter, style, new(0, style.Font.StartsWith("Segoe UI") ? -1 : 0), size, TextAlignment.Center); // заглавные буквы Segoe стоят чуть ниже середины строки
         container.Children.InsertAtTop(shape);
-        container.Children.InsertAtTop(_label.Visual);
+        if (draw is not null) container.Children.InsertAtTop(draw(_drawn = _compositor.CreateColorBrush(Palette.Ink)));
+        else container.Children.InsertAtTop((_label = new(painter, style, new(0, style.Font.StartsWith("Segoe UI") ? -1 : 0), size, TextAlignment.Center)).Visual); // заглавные буквы Segoe стоят чуть ниже середины строки
         Visual = container;
     }
 
@@ -121,15 +123,21 @@ sealed class Button : Control
     }
 
     /// <param name="accent">Цвет включённого состояния; null — обычный фон.</param>
-    public void Set(string content, string hint = "", Color? accent = null, bool enabled = true)
+    /// <param name="ink">Цвет значка; null — чёрный или белый, смотря по фону.</param>
+    public void Set(string content, string hint = "", Color? accent = null, bool enabled = true, Color? ink = null)
     {
         bool isSame = Nullable.Equals(accent, _accent) && enabled == IsEnabled;
-        (_content, Hint, _accent, IsEnabled) = (content, hint, accent, enabled);
+        (_content, Hint, _accent, IsEnabled, _ink) = (content, hint, accent, enabled, ink);
         if (IsVisible) Appear();
         if (!isSame) Recolor();
     }
 
-    protected override void Appear() => _label.Set(_content, !IsEnabled ? Palette.Faint : Palette.On(_accent ?? (_look == ButtonLook.Main ? Palette.Ink : Palette.Body)));
+    protected override void Appear()
+    {
+        var color = !IsEnabled ? Palette.Faint : _ink ?? Palette.On(_accent ?? (_look == ButtonLook.Main ? Palette.Ink : Palette.Body));
+        _label?.Set(_content, color);
+        if (_drawn is not null && !_drawn.Color.Equals(color)) _drawn.Color = color;
+    }
 
     public override void Hover(bool isOver)
     {

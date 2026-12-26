@@ -45,7 +45,7 @@ static class Palette
 /// <summary>Значки шрифта Segoe Fluent Icons.</summary>
 static class Icons
 {
-    public const string Play = "\uF5B0", Pause = "\uF8AE", Music = "\uEC4F", Star = "\uE735";
+    public const string Play = "\uF5B0", Pause = "\uF8AE", Music = "\uEC4F", Repeat = "\uE8EE", RepeatOne = "\uE8ED";
     public const string Laptop = "\uE7F8", Speakers = "\uE7F5", Headphones = "\uE7F6", Monitor = "\uE7F4";
     public const string Microphone = "\uE720", MicrophoneOff = "\uF781";
     public const string Timer = "\uE916", Bell = "\uEA8F", Close = "\uE711", Left = "\uE76B", Right = "\uE76C", Up = "\uE70E", Chat = "\uE8BD", Search = "\uE721";

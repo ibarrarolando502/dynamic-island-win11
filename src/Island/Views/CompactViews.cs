@@ -9,7 +9,7 @@ namespace Island.Views;
 
 // Свёрнутый остров: чёрная капсула, в ней значок или картинка и одна надпись. Уровни показывает такая же тонкая полоса, как в плеере.
 
-/// <summary>То, что остров показывает подолгу: часы, музыку, отсчёт. Справа лежат файлы, если их сюда положили: за стопку их и забирают.</summary>
+/// <summary>То, что остров показывает подолгу: часы, музыку, отсчёт. Справа лежат файлы, если их сюда положили: за стопку их и забирают, а если задержать на ней курсор, раскроются они.</summary>
 abstract class QuietView(Painter painter, IShelfService? shelf) : View(painter, new(120, Capsule.CompactHeight))
 {
     protected const float Side = 16;
@@ -21,8 +21,14 @@ abstract class QuietView(Painter painter, IShelfService? shelf) : View(painter, 
     TextLabel? _count;
     float _stackLeft = float.PositiveInfinity;
 
-    /// <summary>Лежит ли в этой точке стопка файлов.</summary>
-    public bool IsOverFiles(Vector2 point) => point.X >= _stackLeft && point.X < Size.X;
+    /// <summary>
+    /// Та ли это часть острова, где лежат файлы. Начинается она посередине просвета перед стопкой и тянется до самого края: под курсором капсула чуть шире содержимого.
+    /// Когда остров задвинут за край экрана, стопки не видно, и метят наугад, поэтому файлам отдана вся правая треть.
+    /// </summary>
+    public bool IsOverFiles(Vector2 point, bool isTucked) => _stackLeft < float.PositiveInfinity && point.X >= (isTucked ? MathF.Min(_stackLeft, Size.X * 2 / 3) : _stackLeft) - StackGap / 2;
+
+    /// <summary>Идёт ли в этой точке отсчёт рядом с чем-то ещё.</summary>
+    public virtual bool IsOverTimer(Vector2 point) => false;
 
     /// <summary>Подгоняет капсулу под содержимое и ставит за ним стопку.</summary>
     /// <param name="right">Где содержимое кончается.</param>
@@ -111,6 +117,7 @@ sealed class MediaView : QuietView
     readonly TextLabel _title, _remaining;
     readonly Equalizer _equalizer;
     string _track = "", _short = "";
+    float _barsLeft;
     double _titleUntil = double.NegativeInfinity;
 
     public MediaView(Painter painter, IShelfService shelf, IMediaService media, Countdown timer) : base(painter, shelf)
@@ -127,6 +134,9 @@ sealed class MediaView : QuietView
 
     public override Equalizer Equalizer => _equalizer;
 
+    /// <summary>Между обложкой и полосами. Наводят на них, чтобы увидеть музыку, а на время — чтобы увидеть таймер.</summary>
+    public override bool IsOverTimer(Vector2 point) => _timer.IsActive && point.X >= TitleLeft - 5 && point.X < _barsLeft - 6;
+
     public override double Update(double now)
     {
         if (_media.Current is not { } media) return Never; // плеер закрылся: содержимое просто растворится
@@ -138,9 +148,9 @@ sealed class MediaView : QuietView
         _title.Visual.IsVisible = hasTitle;
         _remaining.Set(remaining, Palette.ForTimer(_timer));
         float text = hasTimer ? Painter.MeasureDigits(remaining, s_time) : hasTitle ? Painter.Measure(_short, TextStyle.Strong) : 0;
-        float barsLeft = text > 0 ? TitleLeft + text + 13 : Inset + CoverSize + Quiet;
-        _equalizer.Visual.Offset = new(Painter.Align(new(barsLeft, (Capsule.CompactHeight - BarHeight) / 2)), 0);
-        Fit(barsLeft + Equalizer.TotalWidth(BarWidth, BarGap));
+        _barsLeft = text > 0 ? TitleLeft + text + 13 : Inset + CoverSize + Quiet;
+        _equalizer.Visual.Offset = new(Painter.Align(new(_barsLeft, (Capsule.CompactHeight - BarHeight) / 2)), 0);
+        Fit(_barsLeft + Equalizer.TotalWidth(BarWidth, BarGap));
         return Math.Min(hasTitle ? _titleUntil : Never, _timer.NextTick(now));
     }
 }

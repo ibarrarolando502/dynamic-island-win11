@@ -49,6 +49,7 @@ UnregisterHotKey
 WM_HOTKEY
 FindWindowEx
 ShowWindowAsync
+GetWindowText
 GetWindowTextLength
 
 // Мышь

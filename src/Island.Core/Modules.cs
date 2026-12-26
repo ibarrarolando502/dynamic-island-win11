@@ -199,7 +199,8 @@ public interface INotificationService
     /// Открывает уведомление и убирает его из центра уведомлений. Окошка Windows уже нет — открывает сайт или программу, которые его прислали,
     /// а если и её открыть нечем, центр уведомлений Windows. В истории оно остаётся.
     /// </summary>
-    void Open(AppNotification notification);
+    /// <param name="isByKey">Выбрали клавишей: сначала её нужно отпустить.</param>
+    void Open(AppNotification notification, bool isByKey = false);
     /// <summary>Убирает и из истории, и из центра уведомлений Windows.</summary>
     void Dismiss(AppNotification notification);
     void DismissAll();

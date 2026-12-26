@@ -44,6 +44,13 @@ abstract class Section
         IsShown = isShown;
     }
 
+    /// <summary>То же на глазах: новое ждёт, пока остров подрастёт, а прежнее исчезает сразу, ему уже негде стоять.</summary>
+    public void Reveal(bool isShown)
+    {
+        Show(isShown);
+        Painter.Compositor.Fade(Visual, isShown ? 1 : 0, isShown ? 180 : 90, delay: isShown ? 60 : 0);
+    }
+
     protected void Add(Visual visual) => Visual.Children.InsertAtTop(visual);
 
     protected T Add<T>(T control) where T : Control

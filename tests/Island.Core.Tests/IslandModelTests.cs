@@ -705,6 +705,30 @@ public class IslandModelTests
     }
 
     [Fact]
+    public void Another_part_of_the_island_starts_the_wait_again()
+    {
+        _model.PointerEnter(T); // пришли слева, а шли к файлам, которые лежат справа
+        _model.Restart(T + 0.2);
+        Assert.Equal(IslandMode.Rest, At(0.2 + IslandModel.HoverDelay - 0.01));
+        Assert.Equal(IslandMode.Panel, At(0.2 + IslandModel.HoverDelay));
+
+        _model.Close(); // карточку закрыли, а курсор ещё над островом: переход с одной части на другую её не возвращает
+        _model.Restart(T + 5);
+        Assert.Equal(IslandMode.Rest, At(20));
+    }
+
+    [Fact]
+    public void Tucked_island_waits_longer_after_the_change_of_part()
+    {
+        _model.SetCovered(true);
+        At(0);
+        _model.PointerEnter(T);
+        _model.Restart(T + 0.3);
+        Assert.Equal(IslandMode.Rest, At(0.3 + IslandModel.CoveredHoverDelay - 0.01));
+        Assert.Equal(IslandMode.Panel, At(0.3 + IslandModel.CoveredHoverDelay));
+    }
+
+    [Fact]
     public void Closed_card_does_not_return_when_the_mouse_moves()
     {
         OpenPanel();
