@@ -173,12 +173,19 @@ public static class SiteTab
     }
 
     /// <summary>Сайт в той записи, в которой его можно сравнивать: «почта.рф» браузер показывает буквами, а в уведомлении пишет «xn--80a1acny.xn--p1ai».</summary>
-    static string Host(Uri link) => (link.IdnHost.StartsWith("www.") ? link.IdnHost[4..] : link.IdnHost) + (link.IsDefaultPort ? "" : $":{link.Port}");
+    static string Host(Uri link) => (NameOf(link) is var name && name.StartsWith("www.") ? name[4..] : name) + (link.IsDefaultPort ? "" : $":{link.Port}");
+
+    /// <summary>В адресной строке бывает и то, что именем сайта быть не может: слово на иврите с цифрой, длинная фраза иероглифами. В сетевой записи такого нет, и .NET отвечает ошибкой.</summary>
+    static string NameOf(Uri link)
+    {
+        try { return link.IdnHost; }
+        catch (UriFormatException) { return link.Host; }
+    }
 
     /// <summary>А это та, в которой его имя ищут в названии вкладки.</summary>
     static string Readable(Uri link)
     {
-        try { return new IdnMapping().GetUnicode(link.IdnHost); }
+        try { return new IdnMapping().GetUnicode(NameOf(link)); }
         catch (ArgumentException) { return link.Host; } // в адресе бывает что угодно
     }
 

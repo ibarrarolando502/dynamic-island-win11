@@ -65,7 +65,7 @@ sealed class PlayerCard : Card
         {
             if (media.Current is not { } current) return;
             bool isOn = current.Repeat != MediaRepeat.Track;
-            media.ToggleRepeat();
+            media.SetRepeat(isOn);
             _repeat!.Pop();
             Say!(isOn ? Icons.RepeatOne : Icons.Repeat, isOn ? "Трек повторяется" : "Повтор выключен");
         });
@@ -124,10 +124,9 @@ sealed class PlayerCard : Card
     /// <summary>Подгоняет карточку под список устройств: он встаёт под кнопками, и карточка на него подрастает.</summary>
     double Unfold(double now)
     {
-        _isListOpen &= _devices.CanSwitch; // последние наушники отключили, и выбирать не из чего
         _list.Set(_devices.Items, _devices.Current, _height - ListRise);
         double next = _isListOpen ? _list.Update(now) : Never;
-        if (_isListOpen != _list.IsShown) _list.Reveal(_isListOpen);
+        if (_isListOpen != _list.IsShown) _list.Reveal(_isListOpen, isBeside: true);
         Height = _isListOpen ? _height - ListRise + _list.Rows * DeviceList.RowHeight + ListBottom : _height;
         return next;
     }
@@ -181,6 +180,7 @@ sealed class PlayerCard : Card
 
         // Звук переключили, здесь или в самой Windows: на пару секунд написано, куда.
         var device = _devices.Current;
+        _isListOpen &= _devices.CanSwitch; // последние наушники отключили, и выбирать не из чего. Раньше надписи: о том, что осталось, скажет уже она
         if (device is { Name: var name } && name != _shownDevice)
         {
             if (_shownDevice.Length > 0 && !_isListOpen) _noticeUntil = now + NoticeTime; // в открытом списке это видно и так

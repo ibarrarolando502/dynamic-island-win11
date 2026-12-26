@@ -86,9 +86,11 @@ static class DemoServices
             if (Current is { } media) Set(media with { Position = position, PositionTime = Clock.Now });
         }
 
-        public void ToggleRepeat()
+        public bool IsLooping => false;
+
+        public void SetRepeat(bool isOn)
         {
-            if (Current is { } media) Set(media with { Repeat = media.Repeat == MediaRepeat.Track ? MediaRepeat.None : MediaRepeat.Track, Position = media.PositionAt(Clock.Now), PositionTime = Clock.Now });
+            if (Current is { } media) Set(media with { Repeat = isOn ? MediaRepeat.Track : MediaRepeat.None, Position = media.PositionAt(Clock.Now), PositionTime = Clock.Now });
         }
 
         void Set(MediaSnapshot? media)

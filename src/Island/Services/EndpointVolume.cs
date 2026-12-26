@@ -22,7 +22,7 @@ internal sealed partial class EndpointVolume : IVolumeService, IDisposable
     TimeSpan _retryDelay = FirstRetry;
     float _wantedLevel;
     double _steppedAt = double.NegativeInfinity;
-    int _refreshPosted, _setPosted, _unmutes;
+    int _refreshPosted, _setPosted, _listPosted, _unmutes;
     bool _disposed;
 
     /// <summary>false, пока устройство открывается и когда его нет.</summary>
@@ -35,6 +35,9 @@ internal sealed partial class EndpointVolume : IVolumeService, IDisposable
 
     /// <summary>Устройство открыто, сменилось или пропало.</summary>
     public event Action? DeviceChanged;
+
+    /// <summary>Подключили или отключили какое-то устройство, не обязательно это.</summary>
+    public event Action? ListChanged;
 
     public EndpointVolume(DataFlow flow, Role role)
     {
@@ -93,6 +96,16 @@ internal sealed partial class EndpointVolume : IVolumeService, IDisposable
     {
         // Пока громкость ведут мышью, уведомления идут потоком; интерфейсу достаточно последнего.
         if (Interlocked.Exchange(ref _refreshPosted, 1) == 0) _ui.Post(_ => Refresh(), null);
+    }
+
+    void PostListChange()
+    {
+        // Одни наушники — это сразу несколько устройств, и Windows сообщает о каждом.
+        if (Interlocked.Exchange(ref _listPosted, 1) == 0) _ui.Post(_ =>
+        {
+            Interlocked.Exchange(ref _listPosted, 0);
+            if (!_disposed) ListChanged?.Invoke();
+        }, null);
     }
 
     void Open()
@@ -171,7 +184,7 @@ internal sealed partial class EndpointVolume : IVolumeService, IDisposable
         }
 
         public static Connection? Open(EndpointVolume owner) =>
-            DefaultDevice.Open(owner._flow, owner._role, owner.PostOpen) is { } device ? new(owner, device) : null;
+            DefaultDevice.Open(owner._flow, owner._role, owner.PostOpen, owner.PostListChange) is { } device ? new(owner, device) : null;
 
         public void Dispose()
         {

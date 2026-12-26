@@ -100,7 +100,7 @@ sealed class FilesCard : Card
         ShowEmpty(items.Count == 0);
 
         if (job is not null) _line.Set(job);
-        if (_offers.IsShown != (_asked is not null)) _offers.Reveal(_asked is not null);
+        if (_offers.IsShown != (_asked is not null)) _offers.Reveal(_asked is not null, isBeside: true);
         _offers.Update(now);
         if (_line.IsShown != (job is not null)) _line.Reveal(job is not null);
         int rows = _asked is not null ? _offers.Rows : job is not null ? 1 : 0;
@@ -316,7 +316,7 @@ sealed class FilesCard : Card
                     _words[i] ??= Add(new GlyphButton(Painter, new(Side + PictureSize / 2 + column * Step, RowsTop + (i / Columns + 0.5f) * RowStep), s_word, TextStyle.Strong, () => Choose(index)));
                     _words[i]!.Set(row[column].Name, Palette.Ink);
                 }
-                _words[i]?.Show(_deeds[i] is not null);
+                _words[i]?.Show(_deeds[i] is not null, isBeside: true);
             }
         }
 

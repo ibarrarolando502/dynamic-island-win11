@@ -208,19 +208,21 @@ internal sealed partial class DefaultDevice : IMMNotificationClient, IDisposable
     readonly DataFlow _flow;
     readonly Role _role;
     readonly Action _changed;
+    readonly Action? _listed;
 
     /// <summary>null, если устройств нет: тогда остаётся ждать, когда появится.</summary>
     public IMMDevice? Device { get; private set; }
 
-    DefaultDevice(IMMDeviceEnumerator enumerator, DataFlow flow, Role role, Action changed) =>
-        (_enumerator, _flow, _role, _changed) = (enumerator, flow, role, changed);
+    DefaultDevice(IMMDeviceEnumerator enumerator, DataFlow flow, Role role, Action changed, Action? listed) =>
+        (_enumerator, _flow, _role, _changed, _listed) = (enumerator, flow, role, changed, listed);
 
     /// <param name="changed">Вызывается в чужом потоке. Освобождать устройство прямо из него нельзя: система зависнет.</param>
+    /// <param name="listed">Подключили или отключили какое-то устройство, пусть и не основное. Вызывается так же, и не по одному разу.</param>
     /// <returns>null, если служба звука не отвечает.</returns>
-    public static DefaultDevice? Open(DataFlow flow, Role role, Action changed)
+    public static DefaultDevice? Open(DataFlow flow, Role role, Action changed, Action? listed = null)
     {
         if (CoreAudio.CreateEnumerator() is not { } enumerator) return null;
-        var result = new DefaultDevice(enumerator, flow, role, changed);
+        var result = new DefaultDevice(enumerator, flow, role, changed, listed);
         if (enumerator.RegisterEndpointNotificationCallback(result) < 0)
         {
             CoreAudio.Release(enumerator);
@@ -245,8 +247,8 @@ internal sealed partial class DefaultDevice : IMMNotificationClient, IDisposable
         if (flow == _flow && role == _role) _changed();
     }
 
-    void IMMNotificationClient.OnDeviceStateChanged(nint id, uint state) { }
-    void IMMNotificationClient.OnDeviceAdded(nint id) { }
-    void IMMNotificationClient.OnDeviceRemoved(nint id) { }
+    void IMMNotificationClient.OnDeviceStateChanged(nint id, uint state) => _listed?.Invoke();
+    void IMMNotificationClient.OnDeviceAdded(nint id) => _listed?.Invoke();
+    void IMMNotificationClient.OnDeviceRemoved(nint id) => _listed?.Invoke();
     void IMMNotificationClient.OnPropertyValueChanged(nint id, PropertyKey key) { }
 }

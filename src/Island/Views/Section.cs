@@ -27,7 +27,7 @@ abstract class Section
     /// <summary>Спрятанный раздел не отвечает на мышь. Как он исчезает с экрана, решает тот, кто его прячет.</summary>
     public bool IsShown { get; private set; } = true;
 
-    /// <summary>Когда раздел сменил собой другой прямо под курсором; у постоянных — «всегда».</summary>
+    /// <summary>Когда раздел сменил собой другой прямо под курсором; у постоянных и у тех, что открываются рядом, — «всегда».</summary>
     public double ShownAt { get; private set; } = double.NegativeInfinity;
 
     /// <summary>Элемент под курсором; от него зависят подписи.</summary>
@@ -38,16 +38,18 @@ abstract class Section
 
     public virtual Control? Find(Vector2 point) => IsShown ? _controls.Find(control => control.Contains(point - Position)) : null;
 
-    public void Show(bool isShown)
+    /// <param name="isBeside">Раздел открывается рядом с курсором, а не под ним. Случайно по нему не щёлкнуть, и самый быстрый щелчок — нарочный.</param>
+    public void Show(bool isShown, bool isBeside = false)
     {
-        if (isShown && !IsShown) ShownAt = Clock.Now;
+        if (isShown && !IsShown) ShownAt = isBeside ? double.NegativeInfinity : Clock.Now;
         IsShown = isShown;
     }
 
     /// <summary>То же на глазах: новое ждёт, пока остров подрастёт, а прежнее исчезает сразу, ему уже негде стоять.</summary>
-    public void Reveal(bool isShown)
+    /// <param name="isBeside">См. <see cref="Show"/>.</param>
+    public void Reveal(bool isShown, bool isBeside = false)
     {
-        Show(isShown);
+        Show(isShown, isBeside);
         Painter.Compositor.Fade(Visual, isShown ? 1 : 0, isShown ? 180 : 90, delay: isShown ? 60 : 0);
     }
 

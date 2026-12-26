@@ -38,13 +38,14 @@ abstract class Control(Vector2 position, Vector2 size)
         return IsVisible && point.X >= min.X && point.X < max.X && point.Y >= min.Y && point.Y < max.Y;
     }
 
-    public void Show(bool visible)
+    /// <param name="isBeside">Появляется он рядом с курсором, а не под ним, см. <see cref="Section.Show"/>.</param>
+    public void Show(bool visible, bool isBeside = false)
     {
         if (IsVisible == visible) return;
         IsVisible = visible;
         if (visible)
         {
-            ShownAt = Clock.Now;
+            ShownAt = isBeside ? double.NegativeInfinity : Clock.Now;
             Appear();
         }
         Visual.IsVisible = visible;

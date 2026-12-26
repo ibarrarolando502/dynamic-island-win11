@@ -45,8 +45,10 @@ static class ToastClick
     const int LateTime = 25000;
     /// <summary>Если же она отказалась, открывать её самому острову стоит, только пока о щелчке ещё помнят: позже человек занят другим.</summary>
     const int FreshTime = 12000;
-    /// <summary>За столько миллисекунд только что запущенная программа или браузер успевают показать своё первое окно.</summary>
+    /// <summary>За столько миллисекунд только что запущенная программа успевает показать своё первое окно.</summary>
     const int ColdTime = 8000;
+    /// <summary>А браузер на медленном компьютере или сразу после включения — и за столько. Откроешь сайт раньше сам — и вкладок будет две.</summary>
+    const int SlowTime = 16000;
 
     /// <summary>Обрывает помощника, если тот завис.</summary>
     static Timer? s_patience;
@@ -58,9 +60,10 @@ static class ToastClick
     static Action? s_rest;
 
     /// <param name="Id">Номер в центре уведомлений; 0, если его там уже нет.</param>
-    /// <param name="CanPress">Окошко на экране, скорее всего, его.</param>
+    /// <param name="CanPress">Окошко на экране, скорее всего, его или о том же самом.</param>
+    /// <param name="Text">Само сообщение. Писем под одним заголовком бывает несколько, а Windows показывает их по одному: на экране может стоять ещё прежнее.</param>
     /// <param name="Talks">С кем на этом сайте переписываются.</param>
-    sealed record Order(uint Id, bool CanPress, DateTime Time, string Title, string App, string Link, string Chat, string Profile, string[] Talks);
+    sealed record Order(uint Id, bool CanPress, DateTime Time, string Title, string Text, string App, string Link, string Chat, string Profile, string[] Talks);
 
     /// <summary>Потоку интерфейса звать нельзя: бывает, что помощник работает и секунду, и две.</summary>
     /// <param name="notification">Уведомление, по которому щёлкнули.</param>
@@ -77,7 +80,7 @@ static class ToastClick
             writer.Write(id);
             writer.Write(isNewest && notification.Title.Length > 0 && ToastWindow.IsAnyOnScreen);
             writer.Write(notification.Time.Ticks);
-            foreach (string text in (ReadOnlySpan<string>)[notification.Title, notification.AppId, notification.Link, notification.Chat, notification.Profile]) writer.Write(text);
+            foreach (string text in (ReadOnlySpan<string>)[notification.Title, notification.Text, notification.AppId, notification.Link, notification.Chat, notification.Profile]) writer.Write(text);
             writer.Write(talks.Length);
             foreach (string talk in talks) writer.Write(talk);
         }
@@ -101,7 +104,7 @@ static class ToastClick
         try
         {
             using var reader = new BinaryReader(Console.OpenStandardInput(), Encoding.UTF8);
-            var its = new Order(reader.ReadUInt32(), reader.ReadBoolean(), new(reader.ReadInt64(), DateTimeKind.Utc), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), ReadAll(reader));
+            var its = new Order(reader.ReadUInt32(), reader.ReadBoolean(), new(reader.ReadInt64(), DateTimeKind.Utc), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadString(), ReadAll(reader));
             result = Task.Run(() => Open(its)).GetAwaiter().GetResult(); // не в главном потоке: из однопоточной модели COM чужие окна отвечают вдвое медленнее
         }
         catch (Exception e) // чужая программа могла и закрыться; COM отвечает кодами, а CsWin32 превращает их в разные исключения
@@ -125,7 +128,7 @@ static class ToastClick
 
     static ClickResult Open(Order its)
     {
-        if (its.CanPress && Press(its.Title))
+        if (its.CanPress && Press(its.Title, its.Text))
         {
             Log.Write("щелчок", $"нажато окошко Windows");
             return ClickResult.Pressed;
@@ -140,21 +143,27 @@ static class ToastClick
 
     // ---- Окошко Windows ----
 
-    static unsafe bool Press(string title)
+    /// <param name="text">Само сообщение; null — годится любое с таким заголовком.</param>
+    static unsafe bool Press(string title, string? text)
     {
         if (ToastWindow.Find() is not { IsNull: false } window) return false;
         PInvoke.CoCreateInstance(typeof(CUIAutomation).GUID, null, CLSCTX.CLSCTX_INPROC_SERVER, out IUIAutomation* automation).ThrowOnFailure();
         IUIAutomationElement* view = null;
+        var parts = new Dictionary<string, string>(); // что в нём написано
         try
         {
             var all = automation->ElementFromHandle(window)->FindAll(TreeScope.TreeScope_Descendants, automation->CreateTrueCondition());
             // Окошек бывает несколько, одно под другим. Идут они по порядку: само уведомление, а за ним его части.
-            for (int i = 0; i < all->Length; i++)
+            for (int i = 0; i <= all->Length; i++)
             {
-                var element = all->GetElement(i);
-                string id = Text(element->CurrentAutomationId);
-                if (id.EndsWith("ToastView")) view = element;
-                else if (view is not null && id == "Title" && string.Join(' ', Text(element->CurrentName).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)) == title)
+                var element = i < all->Length ? all->GetElement(i) : null;
+                string id = element is null ? "" : Text(element->CurrentAutomationId);
+                if (element is not null && !id.EndsWith("ToastView"))
+                {
+                    parts[id] = NotificationService.OneLine(Text(element->CurrentName));
+                    continue;
+                }
+                if (view is not null && IsIt())
                 {
                     var pattern = view->GetCurrentPattern(UIA_PATTERN_ID.UIA_InvokePatternId);
                     if (pattern is null) return false;
@@ -162,10 +171,14 @@ static class ToastClick
                     button->Invoke();
                     return true;
                 }
+                view = element;
+                parts.Clear();
             }
         }
         catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException or TimeoutException) { } // окошко как раз исчезло
         return false;
+
+        bool IsIt() => parts.GetValueOrDefault("Title") == title && (text is null || parts.GetValueOrDefault("MessageText", "") == text);
     }
 
     static unsafe string Text(BSTR text)
@@ -266,9 +279,9 @@ static class ToastClick
             {
                 if (BrowserToast.IsOther(its.App, _app)) continue;
                 string[] words = WindowOwner.ArgumentsOf(its.Id);
-                string? folder = Array.Find(words, word => word.StartsWith("--user-data-dir="));
-                // Невидимый и тот, которым управляет другая программа, — это робот: человек туда не заходит.
-                bool isRobot = Array.Exists(words, word => word.StartsWith("--headless")) || folder is not null && (!its.IsShown || Array.Exists(words, word => word.StartsWith("--enable-automation") || word.StartsWith("--remote-debugging-")));
+                string? folder = FolderOf(words);
+                // Невидимый и тот, которым управляет другая программа, — это робот: человек туда не заходит. Но порт с обычным номером открывают и в своём браузере, чтобы к нему подключаться.
+                bool isRobot = Array.Exists(words, word => word.StartsWith("--headless")) || folder is not null && (!its.IsShown || Array.Exists(words, word => word.StartsWith("--enable-automation") || word.StartsWith("--remote-debugging-pipe") || word == "--remote-debugging-port=0"));
                 if (!isRobot) all.Add((its.Id, its.IsShown, folder, StartOf(its.Id)));
             }
             // Чьё уведомление, из него самого не видно. Windows отдала бы щелчок браузеру с обычной папкой, а запущенный позже уведомления прислать его точно не мог.
@@ -299,23 +312,36 @@ static class ToastClick
 
         /// <summary>
         /// Щелчок передан закрытому браузеру. По такой строке он запускается, но окна сам не открывает: это дело служебного потока сайта, а поток может и промолчать.
-        /// Тогда браузер тут же закрывается.
+        /// Тогда браузер тут же закрывается, а если ему велено жить и без окон, остаётся в фоне. Туда же Edge уходит с последним закрытым окном, и щелчок ему передают уже там.
         /// </summary>
-        /// <returns>false, если окно так и не появилось.</returns>
+        /// <returns>false, если окна не будет.</returns>
         public bool Awaits()
         {
-            s_patience?.Change(Patience + TimeSpan.FromMilliseconds(ColdTime), Timeout.InfiniteTimeSpan);
-            for (long end = Environment.TickCount64 + ColdTime; Environment.TickCount64 < end; Thread.Sleep(50))
+            s_patience?.Change(Patience + TimeSpan.FromMilliseconds(SlowTime), Timeout.InfiniteTimeSpan);
+            long start = Environment.TickCount64;
+            for (long? silentAt = null; ; Thread.Sleep(50))
             {
                 if (Look()) return true;
-                if (s_started is not { HasExited: true }) continue;
-                if (!IsRunning(_program)) return false;
-                // Закрылся он потому, что передал щелчок другому: Edge держит наготове процесс без окон. Тому ещё нужно загрузить профиль.
-                s_started = null;
-                end = Math.Min(end, Environment.TickCount64 + StartTime);
+                if (s_started is { HasExited: true } && !IsRunning(_program)) return false;
+                long now = Environment.TickCount64;
+                // Щелчок уже у сайта, и окно он открыл бы вот-вот. Но если до этого места браузер добирался долго, то и дальше спешить не будет.
+                if (silentAt is null && HasSites()) silentAt = now + Math.Max(StartTime, 2 * (now - start));
+                if (now >= silentAt) return false;
+                if (now - start >= SlowTime) return silentAt is not null || s_started is { HasExited: false }; // всё ещё запускается: окно откроет он сам, пусть и нескоро
             }
-            return false;
         }
+
+        /// <summary>Работают ли у браузера сайты. Для них он заводит отдельные процессы, а до того загружает профиль.</summary>
+        bool HasSites()
+        {
+            var all = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(_program));
+            bool has = Array.Exists(all, its => WindowOwner.ArgumentsOf((uint)its.Id) is var words && words.Contains("--type=renderer") && FolderOf(words) == _folder);
+            foreach (var its in all) its.Dispose();
+            return has;
+        }
+
+        /// <summary>Параметр, который называет папку с профилями; null, если она обычная.</summary>
+        static string? FolderOf(string[] words) => Array.Find(words, word => word.StartsWith("--user-data-dir="));
 
         /// <summary>Открывает сайт в том профиле, откуда пришло уведомление: там в него уже вошли.</summary>
         public bool Open(string link) => Run(_profile.Length > 0 ? [$"--profile-directory={_profile}", link] : [link]);
@@ -334,7 +360,7 @@ static class ToastClick
     {
         if (ToastChat.IsAddress(its.Chat) && IsOwn(its.Chat, its.App) && Follow(its.Chat) || content is { IsLink: true } && Follow(content.Launch)) return true;
         // Без строки программа не поймёт, о чём был щелчок: так пишут сделанные на Electron, и ответить они могут только самой Windows.
-        if (content is not { Launch.Length: > 0 }) return Launch(NotificationService.InStartMenu(its.App));
+        if (content is not { Launch.Length: > 0 }) return PressSimilar() || Launch(NotificationService.InStartMenu(its.App));
         bool isBrowser = ToastContent.IsBrowser(its.App) || its.App.StartsWith("Firefox"), isAccepted = false;
         string? file = ToastReceiver.FileOf(sender);
         var before = PInvoke.GetForegroundWindow();
@@ -358,7 +384,15 @@ static class ToastClick
             if (isAccepted && (isBrowser || Wait(wasRunning ? AnswerTime : ColdTime))) return true;
         }
         catch (AggregateException e) { Log.Write("щелчок", $"приёмник не справился: {Log.Code(e.InnerException ?? e)}"); } // чужая программа
-        return Launch(NotificationService.InStartMenu(its.App)) || isAccepted;
+        return !isAccepted && PressSimilar() || Launch(NotificationService.InStartMenu(its.App)) || isAccepted;
+
+        // На экране ещё прошлое сообщение под тем же заголовком. Самого щелчка программе не передать, а окошко откроет хотя бы тот же разговор.
+        bool PressSimilar()
+        {
+            bool isPressed = its.CanPress && Press(its.Title, null);
+            if (isPressed) Log.Write("щелчок", $"нажато окошко Windows с прошлым сообщением");
+            return isPressed;
+        }
 
         bool HasWindow() => WindowOwner.All().Exists(window => PInvoke.IsWindowVisible(window) && PInvoke.GetWindowTextLength(window) > 0 && ToastWindow.IsShown(window) && WindowOwner.IsOf(window, its.App, file));
 

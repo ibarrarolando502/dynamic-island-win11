@@ -44,6 +44,7 @@ sealed class PanelView : View
         // Острова ещё не видно, поэтому карточка сразу стоит на месте.
         Turn(kind);
         _turnedAt = now;
+        PointerLeft(); // где мышь была в прошлый раз, уже не важно
         KeepVisible(_card!, _card!);
         _card!.Visual.StopAnimation("Opacity");
         _card.Visual.Opacity = 1;
@@ -171,10 +172,7 @@ sealed class PanelView : View
     public void Scroll(int steps) => _card?.Scroll(steps);
     public void Type(char letter) => _card?.Type(letter);
     public bool Press(VIRTUAL_KEY key) => _card?.Press(key) == true;
-    public void RightClicked(Vector2 position)
-    {
-        if (!IsFresh(Clock.Now)) _card!.RightClick(_card.Find(position));
-    }
+    public void RightClicked(Vector2 position) => _card!.RightClick(_card.Find(position));
 
     void Release(Vector2? position)
     {

@@ -301,6 +301,9 @@ public class SiteTabTests
     [InlineData("https://xn--80a1acny.xn--p1ai/", "https://почта.рф/", true)]
     [InlineData("почта.рф", "https://xn--80aswg.xn--p1ai/", false)]
     [InlineData("127.0.0.1:8771/k/", "http://127.0.0.1:8771/", true)]
+    [InlineData("חדשות12", Telegram, false)] // такого имени у сайта быть не может, но набрать его в строке можно
+    [InlineData("如何在家里做好吃的红烧肉和糖醋排骨而且不需要太多", Telegram, false)]
+    [InlineData("חדשות12", "https://חדשות12/", true)]
     public void Checks_the_site_by_the_address(string shown, string site, bool isAt) => Assert.Equal(isAt, SiteTab.IsAt(shown, site));
 
     [Theory]
@@ -333,6 +336,7 @@ public class SiteTabTests
     [InlineData("web.telegram.org/k/", Telegram, null)]
     [InlineData("web.telegram.org/k/", "n#https://web.telegram.org#1_u", null)]
     [InlineData("привет", K + "#111", null)]
+    [InlineData("חדשות12", K + "#111", null)]
     public void Jumps_only_inside_the_same_page(string shown, string chat, string? address) => Assert.Equal(address, SiteTab.Jump(shown, chat));
 
     [Fact]

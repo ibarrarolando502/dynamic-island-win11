@@ -13,8 +13,10 @@ public interface IMediaService
     void Next();
     void Previous();
     void Seek(TimeSpan position);
-    /// <summary>Включает повтор трека или выключает.</summary>
-    void ToggleRepeat();
+    /// <summary>Включает повтор трека или выключает. Что именно, говорит тот, кто просит: пока трек сменяется, на экране ещё прежний, и «наоборот» значило бы не то, что он видит.</summary>
+    void SetRepeat(bool isOn);
+    /// <summary>Трек повторяет сам остров, а не плеер: закрыть остров — и повтор кончится.</summary>
+    bool IsLooping { get; }
 }
 
 public interface IVolumeService

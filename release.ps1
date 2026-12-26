@@ -154,6 +154,17 @@ $work = Join-Path ([IO.Path]::GetTempPath()) "island-release-$PID"
 robocopy $PSScriptRoot $work /E /XD bin obj dist concept .git /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw 'Не вышло скопировать исходники.' }
 try {
+    # Если проект лежит в репозитории, git запоминает исходники, из которых собран выпуск: что бы ни меняли потом, загрузить можно именно их. Самого репозитория это не меняет.
+    $repo = Join-Path $PSScriptRoot '.git'; $sources = ''
+    if ((Test-Path $repo) -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        $env:GIT_INDEX_FILE = Join-Path $work '.index'
+        try {
+            git -C $work "--git-dir=$repo" --work-tree=. add -A
+            if ($LASTEXITCODE -eq 0) { $tree = git "--git-dir=$repo" write-tree; $head = git "--git-dir=$repo" rev-parse HEAD; $sources = "$tree`n$head`n" }
+        } finally { Remove-Item Env:\GIT_INDEX_FILE }
+        if ($sources -notmatch '^\w{40}\n\w{40}\n$') { throw 'Git не смог запомнить исходники.' }
+    }
+
     dotnet publish (Join-Path $work 'src\Island') -c Release -o (Join-Path $work 'out') -v q --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Сборка не удалась.' }
     if (Test-Personal (Join-Path $work 'out\DynamicIsland.exe')) { throw 'В программе остался путь к вашей папке пользователя. Проверьте PathMap в Directory.Build.props.' }
@@ -174,6 +185,7 @@ try {
     $signer.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
     $signature = [Convert]::ToBase64String($signer.SignData($utf8.GetBytes($signed)))
     [IO.File]::WriteAllText($note, "${signed}signature $signature`n", $utf8)
+    if ($sources) { [IO.File]::WriteAllText((Join-Path $Output 'sources.txt'), $sources, $utf8) }
 
     # Архив
     Remove-Item $zip -ErrorAction SilentlyContinue

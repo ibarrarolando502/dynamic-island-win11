@@ -228,7 +228,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
     }
 
     /// <summary>В пустом заголовке приходят переводы строк и табуляции из разметки, а внутри текста бывают абзацы.</summary>
-    static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    public static string OneLine(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>Файл, который программа записала в реестр как значок своих уведомлений, а если его нет — сама программа из меню «Пуск».</summary>
     static string IconSource(string app)

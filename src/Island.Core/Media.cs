@@ -93,24 +93,36 @@ public sealed class TrackLoop
     public const double Pause = 3;
     /// <summary>Опоздать на столько можно только во сне: часы острова в нём идут, а трек стоял. Где он теперь на самом деле, неизвестно, и перематывать его нельзя.</summary>
     public const double TooLate = 3;
+    /// <summary>
+    /// Такой длины бывает и реклама перед роликом, а зовётся она его именем. Возвращать её в начало нельзя: ролик тогда не начался бы никогда. Минутная тянется и чуть дольше минуты.
+    /// </summary>
+    public const double LongestAd = 62;
 
     TimeSpan _duration; // ноль — повтор выключен
     double _jumpedAt = double.NegativeInfinity;
 
     /// <summary>Можно ли повторять трек такой длины.</summary>
-    public static bool Fits(TimeSpan duration) => duration.TotalSeconds > Lead + Pause;
+    public static bool Fits(TimeSpan duration) => duration.TotalSeconds > LongestAd;
+
+    /// <summary>Повтор включён, даже если прямо сейчас играет не то, к чему он относится: посреди ролика идёт реклама.</summary>
+    public bool IsOn => _duration > TimeSpan.Zero;
 
     public void Start(TimeSpan duration) => (_duration, _jumpedAt) = (duration, double.NegativeInfinity);
     public void Stop() => _duration = default;
 
-    /// <summary>У того же трека другая длительность. Если больше, значит, раньше шла реклама, а это сам ролик: повторять нужно его.</summary>
+    /// <summary>
+    /// У того же трека другая длительность. Если больше, значит, раньше шла реклама, а это сам ролик: повторять нужно его. Но реклама играет один раз, и то, что уже возвращали в начало,
+    /// было не ею. Тогда это другой ролик на странице, где все они зовутся одинаково, и повтор кончается.
+    /// </summary>
     public void Follow(TimeSpan duration)
     {
-        if (_duration > TimeSpan.Zero && duration > _duration) _duration = duration;
+        if (!IsOn || duration <= _duration) return;
+        if (IsFor(duration) || double.IsNegativeInfinity(_jumpedAt)) _duration = duration; // длительность плееры уточняют и на ходу
+        else Stop();
     }
 
     /// <summary>Повторяется ли то, что играет. Посреди ролика браузер сообщает длительность рекламы, и её крутить не нужно.</summary>
-    public bool IsFor(TimeSpan duration) => _duration > TimeSpan.Zero && (duration - _duration).Duration() < TimeSpan.FromSeconds(1);
+    public bool IsFor(TimeSpan duration) => IsOn && (duration - _duration).Duration() < TimeSpan.FromSeconds(1);
 
     /// <summary>Когда перемотать.</summary>
     /// <param name="position">Место в треке в момент <paramref name="time"/>.</param>

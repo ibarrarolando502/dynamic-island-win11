@@ -38,6 +38,8 @@ sealed class App : IDisposable
     const float VolumeStep = 0.02f, BrightnessStep = 0.05f;
     /// <summary>Рука дрожит: ближе этого нажатие на стопку файлов остаётся щелчком.</summary>
     const float DragDistance = 5;
+    /// <summary>Рука на мыши дрожит: ближе этого курсор стоит на месте.</summary>
+    const float Tremble = 3;
     /// <summary>Столько секунд остров не прячется за край после того, как на него положили файлы: видно, куда они легли.</summary>
     const double KeptTime = 2.5;
     /// <summary>Столько секунд остров обходится без своих клавиш, пока в настройках выбирают новые. Если окно настроек за это время пропало, он берёт их обратно сам.</summary>
@@ -112,6 +114,8 @@ sealed class App : IDisposable
     bool _showsNotifications;
     CardKind _lastCard;
     Vector2? _filesPressedAt; // нажали на стопку файлов: сейчас её либо потянут, либо отпустят
+    Vector2 _pointer; // где мышь, в координатах окна
+    Vector2? _stillAt; // карточка с файлами раскрылась под курсором, который стоял на их стопке, и мышь с тех пор не сдвинули
     CardKind? _aimed; // курсор пришёл на ту часть острова, где лежат файлы или идёт отсчёт: раскроются они; null — на остальном
     double _panelClosedAt = double.NegativeInfinity, _slippedAt = double.NegativeInfinity, _barsStep, _barsDue;
     bool _isCalled; // раскрытую карточку открыли клавишей, а не мышью
@@ -317,8 +321,10 @@ sealed class App : IDisposable
             }
             if (view is PanelView opened)
             {
+                if (_views.GetValueOrDefault(before) is not QuietView) _aimed = null; // целились ещё в стопку, но на её место успело выйти сообщение
                 var card = _called ?? CardFor(before, now);
                 _isAimedCard = _called is null && _aimed is not null; // после выбора: он смотрит ещё на прежнюю
+                _stillAt = card == CardKind.Files && _aimed == CardKind.Files && !_windows.IsCovered ? _pointer : null;
                 opened.Open(card, now);
                 if (before == IslandMode.Peek && _peek.Kind == PeekKind.Reminder && opened.Card is CalendarCard calendar) // карточка могла запомнить совсем другой день
                 {
@@ -453,13 +459,14 @@ sealed class App : IDisposable
     }
 
     /// <summary>Можно ли острову сейчас исчезнуть на пару секунд: за компьютером никого, и сам он ничем не занят.</summary>
-    bool IsCalm() => !_timer.IsActive && _phrase.Text.Length == 0 && _services.Jobs.Current is not { IsBusy: true } && _model.Mode is not (IslandMode.Panel or IslandMode.Peek or IslandMode.TimerDone or IslandMode.Drop) && Keyboard.IdleTime > Absence;
+    bool IsCalm() => !_timer.IsActive && _phrase.Text.Length == 0 && _services.Jobs.Current is not { IsBusy: true } && !_services.Media.IsLooping && _model.Mode is not (IslandMode.Panel or IslandMode.Peek or IslandMode.TimerDone or IslandMode.Drop) && Keyboard.IdleTime > Absence;
 
     void CloseCard()
     {
         _window.ReturnKeyboard();
         _model.Close();
         Refresh();
+        _slippedAt = double.NegativeInfinity; // закрыли нарочно, а не соскользнули: вспоминать её незачем
     }
 
     /// <summary>Полноэкранной программе остров уступает, но если его зовут клавишей, выходит и поверх неё: окно громкости Windows делало так же.</summary>
@@ -827,11 +834,19 @@ sealed class App : IDisposable
     /// <summary>Мышь получает только раскрытая панель.</summary>
     PanelView? Panel => _views.GetValueOrDefault(IslandMode.Panel) as PanelView;
 
+    /// <summary>Запоминает, где мышь, и замечает, что её сдвинули. До тех пор карточка, раскрывшаяся под ней вместо стопки, ни на что не отвечает и ничего под курсором не зажигает.</summary>
+    void Track(Vector2 point)
+    {
+        _pointer = point;
+        if (_stillAt is { } at && Vector2.Distance(point, at) >= Tremble) _stillAt = null;
+    }
+
     void OnPointerMoved(Vector2 point)
     {
+        Track(point);
         bool entered = !_model.IsPointerOver;
         _model.PointerEnter(Clock.Now);
-        bool changed = _model.Mode == IslandMode.Panel && Panel!.PointerMoved(_stage.ToContent(point));
+        bool changed = _model.Mode == IslandMode.Panel && _stillAt is null && Panel!.PointerMoved(_stage.ToContent(point));
         if (_model.Mode != IslandMode.Panel && AimAt(point) is var aimed && aimed != _aimed) // перешли на другую часть острова, и карточка нужна другая
         {
             _aimed = aimed;
@@ -851,8 +866,9 @@ sealed class App : IDisposable
 
     void OnPointerPressed(Vector2 point)
     {
+        Track(point);
         if (_model.Mode != IslandMode.Panel) _aimed = AimAt(point); // капсула могла сменить ширину и под неподвижным курсором
-        if (_model.Mode == IslandMode.Panel && !HasSlippedFromStack) Panel!.PointerPressed(_stage.ToContent(point));
+        if (_model.Mode == IslandMode.Panel && !HasSlippedFromStack(point)) Panel!.PointerPressed(_stage.ToContent(point));
         else if (_model.Mode == IslandMode.Panel || _aimed == CardKind.Files)
         {
             _filesPressedAt = point;
@@ -876,12 +892,16 @@ sealed class App : IDisposable
 
     /// <summary>
     /// Стопку хотели взять, но карточка с файлами успела раскрыться раньше, чем нажали. Нажатие всё равно относится к стопке: потянут — унесут всю.
-    /// А если остров был задвинут за край, стопки никто не видел: целились во вкладку под ним.
+    /// Пока мышь стоит, так считается всегда: под ней может лежать крестик одного из файлов, а его ещё и не видно. Если же рука ещё шла к стопке, то только в первый миг и на высоте капсулы:
+    /// ниже метят уже в файл. А карточку, которую открыли щелчком, успели увидеть.
+    /// И если остров был задвинут за край, стопки никто не видел: целились во вкладку под ним.
     /// </summary>
-    bool HasSlippedFromStack => _aimed == CardKind.Files && !_windows.IsCovered && Panel!.Current == CardKind.Files && Panel.IsFresh(Clock.Now);
+    bool HasSlippedFromStack(Vector2 point) => Panel!.Current == CardKind.Files && (_stillAt is not null
+        || _isAimedCard && _aimed == CardKind.Files && !_windows.IsCovered && Panel.IsFresh(Clock.Now) && point.Y < Stage.Top + Capsule.CompactHeight);
 
     void OnPointerReleased(Vector2 point)
     {
+        Track(point);
         if (_filesPressedAt is not null)
         {
             _filesPressedAt = null;
@@ -902,8 +922,13 @@ sealed class App : IDisposable
     /// <summary>Правый щелчок значит что-то только на файлах: остров спрашивает, что с ними сделать.</summary>
     void OnRightClicked(Vector2 point)
     {
-        if (_model.Mode == IslandMode.Panel && !HasSlippedFromStack) Panel!.RightClicked(_stage.ToContent(point));
-        else if (_model.Mode == IslandMode.Panel || AimAt(point) == CardKind.Files)
+        Track(point);
+        if (_model.Mode != IslandMode.Panel) _aimed = AimAt(point);
+        if (_model.Mode == IslandMode.Panel && !HasSlippedFromStack(point))
+        {
+            if (!_isAimedCard || !Panel!.IsFresh(Clock.Now)) Panel!.RightClicked(_stage.ToContent(point)); // карточка, которая раскрылась сама, могла подвернуться под щелчок по вкладке
+        }
+        else if (_model.Mode == IslandMode.Panel || _aimed == CardKind.Files)
         {
             _filesPressedAt = null;
             OpenFiles();
@@ -915,7 +940,7 @@ sealed class App : IDisposable
 
     void OnPointerLeft()
     {
-        (_filesPressedAt, _aimed) = (null, null);
+        (_filesPressedAt, _aimed, _stillAt) = (null, null, null);
         _model.PointerLeave(Clock.Now);
         Panel?.PointerLeft();
         Refresh();

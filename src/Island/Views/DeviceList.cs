@@ -36,8 +36,13 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
     /// <param name="top">Откуда начинается список.</param>
     public void Set(IReadOnlyList<SoundDevice> items, SoundDevice? current, float top)
     {
+        string before = _current;
         (_items, _current, _top) = (items, current?.Id ?? "", top);
         if (_current == _wanted) _wanted = "";
+        if (_current == before) return;
+        // Звук перевели клавишей или в самой Windows: строка, где он теперь, могла остаться за краем списка.
+        int at = _items.TakeWhile(item => item.Id != _current).Count();
+        if (at < _items.Count) _first = Math.Clamp(_first, at - MaxRows + 1, at);
     }
 
     /// <summary>Открывают список: нынешнее устройство должно быть на виду.</summary>
@@ -54,6 +59,7 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
         if (now >= _wantedUntil) _wanted = "";
         _first = Math.Clamp(_first, 0, Math.Max(0, _items.Count - MaxRows));
         string chosen = _wanted.Length > 0 ? _wanted : _current;
+        bool isSeen = IsShown; // пока список только открывается, под курсором его строк ещё нет
         for (int i = 0; i < MaxRows; i++)
         {
             var item = _items.ElementAtOrDefault(_first + i);
@@ -61,8 +67,8 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
             if (_rows[i] is not { } row) continue;
             row.Show(item is not null);
             if (item is null) continue;
-            row.Place(_top + i * RowHeight);
-            row.Set(item, item.Id == chosen);
+            row.Place(_top + i * RowHeight, isSeen);
+            row.Set(item, item.Id == chosen, isSeen);
         }
         ShowThumb();
         return _wanted.Length > 0 ? _wantedUntil : Never;
@@ -123,18 +129,18 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
         protected override Vector2 Padding => Vector2.Zero;
 
         /// <summary>Строки сдвигаются, когда трек сменяется эфиром. Начатый щелчок метил тогда в другую.</summary>
-        public void Place(float top)
+        public void Place(float top, bool isSeen)
         {
             if (Position.Y == top) return;
-            Renew();
+            if (isSeen) Renew();
             Position = new(Side - Reach, top);
             _container.Offset = new(_painter.Align(Position), 0);
         }
 
-        public void Set(SoundDevice device, bool isChosen)
+        public void Set(SoundDevice device, bool isChosen, bool isSeen)
         {
             if (device == _device && isChosen == _isChosen) return;
-            if (_device is not null && _device.Id != device.Id) Renew(); // под курсором теперь другое, и начатый щелчок метил не в него
+            if (isSeen && _device is not null && _device.Id != device.Id) Renew(); // под курсором теперь другое, и начатый щелчок метил не в него
             (_device, _isChosen) = (device, isChosen);
             Paint();
         }

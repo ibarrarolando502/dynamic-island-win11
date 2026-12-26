@@ -116,6 +116,9 @@ sealed class TimerCard : Card
         var current = Current;
         foreach (var part in (ReadOnlySpan<Section>)[_running, _setting])
             if (part.IsShown != (part == current)) part.Reveal(part == current);
+        // Ползунок — раздел внутри раздела, и прятать его нужно вместе с ним: мышь, которая его ещё держит, поменяла бы уже другой таймер.
+        _setting.Ruler.Show(current == _setting);
+        if (current != _running) _running.Ruler?.Show(false);
         _setting.Time = _time;
         double next = current.Update(now);
         Height = current == _running ? _running.Height : TimerSetting.Height;
@@ -252,7 +255,7 @@ sealed class TimerRunning : Section
         double next = _timer.NextTick(now);
         if (Ruler is { } ruler)
         {
-            if (ruler.IsShown != _isOpen) ruler.Reveal(_isOpen);
+            if (ruler.IsShown != _isOpen) ruler.Reveal(_isOpen, isBeside: true);
             if (_isOpen) next = Math.Min(next, ruler.Update(now, time, color, isRunning: true)); // раньше подписи: шаг становится мелким здесь
         }
 

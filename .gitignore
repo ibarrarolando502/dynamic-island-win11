@@ -1,11 +1,20 @@
+# Из корня в репозиторий идёт только названное здесь: рядом с проектом бывают и снимки, и журналы, и готовые сборки.
+/*
+!/.editorconfig
+!/.gitattributes
+!/.gitignore
+!/Directory.Build.props
+!/Island.slnx
+!/LICENSE
+!/README.md
+!/release.ps1
+!/packaging/
+!/src/
+!/tests/
+
 bin/
 obj/
-dist/
-*.key
 .vs/
-*.user
+*.key
 *.log
-.claude/
-concept/
-техзадание.md
-/*.png
+*.user

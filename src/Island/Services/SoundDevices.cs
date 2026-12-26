@@ -17,11 +17,12 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
     Task _background = Task.CompletedTask;
     bool _isAsked, _isDisposed;
 
-    /// <param name="volume">Он узнаёт от Windows, что выбрано другое устройство.</param>
+    /// <param name="volume">Он узнаёт от Windows, что выбрано другое устройство или какое-то подключили либо отключили.</param>
     public SoundDevices(EndpointVolume volume)
     {
         _volume = volume;
         volume.DeviceChanged += OnDeviceChanged;
+        volume.ListChanged += OnDeviceChanged;
     }
 
     public SoundDevice? Current { get; private set; }
@@ -69,6 +70,7 @@ sealed unsafe class SoundDevices : ISoundDevices, IDisposable
     {
         _isDisposed = true;
         _volume.DeviceChanged -= OnDeviceChanged;
+        _volume.ListChanged -= OnDeviceChanged;
     }
 
     // ---- Фон ----

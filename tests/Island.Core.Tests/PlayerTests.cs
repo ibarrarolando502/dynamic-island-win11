@@ -60,20 +60,39 @@ public class TrackLoopTests
     {
         _loop.Follow(s_track); // повтор не включали, и следить не за чем
         Assert.False(_loop.IsFor(s_track));
-        _loop.Start(TimeSpan.FromSeconds(20)); // нажали, пока шла реклама
+        _loop.Start(TimeSpan.FromSeconds(90)); // нажали, пока шла длинная реклама, а потом её пропустили
         _loop.Follow(s_track);
         Assert.True(_loop.IsFor(s_track));
         _loop.Follow(TimeSpan.FromSeconds(15)); // реклама посреди ролика
         Assert.True(_loop.IsFor(s_track));
         Assert.False(_loop.IsFor(TimeSpan.FromSeconds(15)));
+        Assert.True(_loop.IsOn); // ролик ещё продолжится
+        _loop.Stop();
+        Assert.False(_loop.IsOn);
+    }
+
+    /// <summary>Где страница роликов не называет, все они зовутся её именем: повторяли трейлер, а потом включили фильм.</summary>
+    [Fact]
+    public void Does_not_pass_on_to_another_video()
+    {
+        _loop.Start(TimeSpan.FromSeconds(120));
+        _loop.Jumped(1000);
+        _loop.Follow(TimeSpan.FromSeconds(120.4)); // это ещё он: плеер уточнил длительность
+        Assert.True(_loop.IsFor(TimeSpan.FromSeconds(120.4)));
+        _loop.Follow(TimeSpan.FromHours(2));
+        Assert.False(_loop.IsFor(TimeSpan.FromHours(2)));
+        Assert.Equal(double.PositiveInfinity, JumpAt(7199, 9000, duration: 7200));
+        _loop.Start(TimeSpan.FromHours(2)); // а если попросят, можно и его
+        Assert.True(_loop.IsFor(TimeSpan.FromHours(2)));
     }
 
     [Fact]
-    public void Very_short_or_endless_things_do_not_repeat()
+    public void Advertisements_and_endless_things_do_not_repeat()
     {
         Assert.False(TrackLoop.Fits(TimeSpan.Zero)); // прямой эфир
-        Assert.False(TrackLoop.Fits(TimeSpan.FromSeconds(2)));
-        Assert.True(TrackLoop.Fits(TimeSpan.FromSeconds(30)));
+        Assert.False(TrackLoop.Fits(TimeSpan.FromSeconds(15)));
+        Assert.False(TrackLoop.Fits(TimeSpan.FromSeconds(60.5))); // минутная реклама, как её отдаёт браузер
+        Assert.True(TrackLoop.Fits(TimeSpan.FromSeconds(65)));
         _loop.Start(TimeSpan.Zero);
         Assert.False(_loop.IsFor(TimeSpan.Zero));
     }

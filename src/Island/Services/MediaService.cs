@@ -71,6 +71,7 @@ internal sealed class MediaService : IMediaService, IDisposable
     readonly TrackLoop _loop = new(); // повтор, которого сам плеер не умеет
 
     public MediaSnapshot? Current { get; private set; }
+    public bool IsLooping => _loop.IsOn;
     public event Action? Changed;
 
     /// <summary>Подключается к системе. Вызывать один раз, в потоке интерфейса; что играет, сообщит <see cref="Changed"/>.</summary>
@@ -538,17 +539,16 @@ internal sealed class MediaService : IMediaService, IDisposable
     double JumpAt => _playing && _last is { CanRepeat: false, CanSeek: true } reading ? _loop.JumpAt(reading.Timeline.Duration, _position, _positionTime, _rate) : double.PositiveInfinity;
 
     /// <summary>Если плеер умеет повторять сам, повтор включается в нём, и о перемене он сообщит. Остальных перематывает остров.</summary>
-    public void ToggleRepeat()
+    public void SetRepeat(bool isOn)
     {
         if (_disposed || _last is not { } reading) return;
         if (reading.CanRepeat)
         {
-            var mode = reading.Repeat == MediaRepeat.Track ? MediaPlaybackAutoRepeatMode.None : MediaPlaybackAutoRepeatMode.Track;
-            Send(session => session.TryChangeAutoRepeatModeAsync(mode));
+            Send(session => session.TryChangeAutoRepeatModeAsync(isOn ? MediaPlaybackAutoRepeatMode.Track : MediaPlaybackAutoRepeatMode.None));
             return;
         }
         var duration = reading.Timeline.Duration;
-        if (_loop.IsFor(duration)) _loop.Stop();
+        if (!isOn) _loop.Stop();
         else if (reading.CanSeek && TrackLoop.Fits(duration)) _loop.Start(duration);
         else return;
         if (Current is not null && _holdUntil == 0) Show(CreateSnapshot());
