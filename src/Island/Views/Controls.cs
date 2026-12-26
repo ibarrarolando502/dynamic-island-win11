@@ -68,8 +68,6 @@ abstract class Control(Vector2 position, Vector2 size)
 
 enum ButtonLook
 {
-    /// <summary>Без подложки: она появляется под курсором.</summary>
-    Plain,
     Soft,
     /// <summary>Главное действие, белым. На странице оно одно.</summary>
     Main,
@@ -116,8 +114,6 @@ sealed class Button : Control
             return _look switch
             {
                 ButtonLook.Main when IsEnabled => Palette.White(isLit ? 0.84 : 1),
-                ButtonLook.Plain when !isLit => Palette.White(0),
-                ButtonLook.Plain => Palette.Fill,
                 _ => isLit ? Palette.FillLit : Palette.Fill,
             };
         }
@@ -174,39 +170,23 @@ sealed class Button : Control
     }
 }
 
-/// <summary>Большая область как одна кнопка: число, название месяца, строка списка. Под курсором слегка светлеет.</summary>
-sealed class ClickArea : Control
+/// <summary>Большая область как одна кнопка: число, название месяца, строка списка. Откликается под курсором то, что на ней написано, а рисует это её хозяин.</summary>
+sealed class ClickArea(Painter painter, Vector2 position, Vector2 size, Action click) : Control(position, size)
 {
-    readonly Compositor _compositor;
-    readonly CompositionColorBrush _background;
-    readonly Action _click;
-
-    public ClickArea(Painter painter, Vector2 position, Vector2 size, float radius, Action click) : base(position, size)
-    {
-        (_compositor, _click) = (painter.Compositor, click);
-        _background = _compositor.CreateColorBrush(Palette.White(0));
-        Visual = painter.CreateSprite(_background, position, size);
-        Visual.Clip = painter.CreateRoundClip(size, radius);
-    }
-
-    public override Visual Visual { get; }
+    public override Visual Visual { get; } = painter.Compositor.CreateContainerVisual();
     protected override Vector2 Padding => Vector2.Zero;
 
-    /// <summary>Когда светлеть, решает сам список: строка светлая и под курсором на её крестике, и под стрелками.</summary>
-    public bool IsRow { get; init; }
+    public bool IsOver { get; private set; }
 
-    public bool IsLit { set => _compositor.Recolor(_background, value ? Palette.Hover : Palette.White(0), 120); }
+    public void Place(Vector2 position, Vector2 size) => (Position, Size) = (position, size);
 
-    public override void Hover(bool isOver)
-    {
-        if (!IsRow) IsLit = isOver;
-    }
+    public override void Hover(bool isOver) => IsOver = isOver;
 
     public override void Release(Vector2? point)
     {
         if (point is not { } at || !Contains(at)) return;
         Renew(); // второй щелчок двойного не должен открыть то же самое ещё раз
-        _click();
+        click();
     }
 }
 
@@ -329,24 +309,23 @@ sealed class Cross : Control
     }
 }
 
-/// <summary>Слово, которое выбирают: название страницы, раздел настроек, значение. Белым написано выбранное, а под курсором появляется подложка: спутать их нельзя.</summary>
+/// <summary>Слово, которое нажимают: отметка на шкале, «Сегодня», «Убрать все». Под курсором оно белеет.</summary>
 sealed class WordButton : Control
 {
-    readonly Painter _painter;
     readonly ContainerVisual _container;
     readonly TextLabel _label;
     readonly string _text;
-    readonly Vector2 _padding, _reach;
+    readonly Vector2 _padding;
     readonly Action _click;
-    SpriteVisual? _light;
+    Color _color = Palette.Quiet;
+    bool _isOver;
 
-    /// <param name="reach">На сколько подложка шире и выше самого слова с каждой стороны.</param>
-    /// <param name="padding">То же для зоны, в которой слово отвечает на мышь.</param>
-    public WordButton(Painter painter, Vector2 position, Vector2 size, Vector2 reach, Vector2 padding, TextStyle style, string text, Action click, TextAlignment alignment = TextAlignment.Left) : base(position, size)
+    /// <param name="padding">На сколько зона, в которой слово отвечает на мышь, шире и выше его самого с каждой стороны.</param>
+    public WordButton(Painter painter, Vector2 position, Vector2 size, Vector2 padding, TextStyle style, string text, Action click) : base(position, size)
     {
-        (_painter, _text, _reach, _padding, _click) = (painter, text, reach, padding, click);
+        (_text, _padding, _click) = (text, padding, click);
         _container = painter.Compositor.CreateContainerVisual();
-        _label = new(painter, style, position, size, alignment);
+        _label = new(painter, style, position, size);
         _container.Children.InsertAtTop(_label.Visual);
     }
 
@@ -360,70 +339,27 @@ sealed class WordButton : Control
         if (position == Position) return;
         Position = position;
         _label.Place(position);
-        if (_light is not null) _light.Offset = new(_painter.Align(position - _reach), 0);
     }
 
+    /// <param name="color">Каким слово написано, пока курсор не на нём.</param>
     /// <param name="isEnabled">false — слово сейчас просто подпись.</param>
-    public void Set(bool isChosen, bool isEnabled = true)
+    public void Set(Color color, bool isEnabled = true)
     {
-        IsEnabled = isEnabled;
-        if (!isEnabled && _light is not null) _light.IsVisible = false;
-        _label.Set(_text, isChosen ? Palette.Ink : Palette.Quiet);
+        (_color, IsEnabled) = (color, isEnabled);
+        Paint();
     }
+
+    void Paint() => _label.Set(_text, _isOver && IsEnabled ? Palette.Ink : _color);
 
     public override void Hover(bool isOver)
     {
-        if (!IsEnabled) return;
-        if (_light is null)
-        {
-            var size = Size + 2 * _reach;
-            _light = _painter.CreateSprite(_painter.Compositor.CreateColorBrush(Palette.Fill), Position - _reach, size);
-            _light.Clip = _painter.CreateRoundClip(size, size.Y / 2);
-            _container.Children.InsertAtBottom(_light);
-        }
-        _light.IsVisible = isOver;
+        _isOver = isOver;
+        Paint();
     }
 
     public override void Release(Vector2? point)
     {
         if (IsEnabled && point is { } at && Contains(at)) _click();
-    }
-}
-
-/// <summary>Все значения настройки рядом, и видно, какое выбрано: перебирать их одной кнопкой, не зная следующего, не приходится.</summary>
-sealed class Choice
-{
-    const float Gap = 20, Height = 24;
-
-    readonly WordButton[] _words;
-
-    /// <param name="right">Правый край последнего слова.</param>
-    /// <param name="middle">Середина строки по высоте.</param>
-    public Choice(Painter painter, float right, float middle, string[] names, Action<int> choose)
-    {
-        float[] widths = [.. names.Select(name => painter.Measure(name, TextStyle.Strong))];
-        Width = widths.Sum() + (names.Length - 1) * Gap;
-        float left = right - Width;
-        _words = new WordButton[names.Length];
-        for (int i = 0; i < names.Length; i++)
-        {
-            int index = i;
-            _words[i] = new(painter, new(left, middle - Height / 2), new(widths[i], Height), new(9, 3), new(Gap / 2, 7), TextStyle.Strong, names[i], () => choose(index));
-            left += widths[i] + Gap;
-        }
-    }
-
-    public float Width { get; }
-    public IEnumerable<WordButton> Words => _words;
-
-    public void Set(int chosen)
-    {
-        for (int i = 0; i < _words.Length; i++) _words[i].Set(i == chosen);
-    }
-
-    public void Show(bool isShown)
-    {
-        foreach (var word in _words) word.Show(isShown);
     }
 }
 
@@ -434,15 +370,13 @@ abstract class GaugeControl : Control
     readonly Compositor _compositor;
     readonly ContainerVisual _container;
     readonly SpriteVisual _line;
-    readonly CompositionColorBrush _track;
 
     protected GaugeControl(Painter painter, Vector2 position, Vector2 size) : base(position, size)
     {
         (_painter, _compositor) = (painter, painter.Compositor);
         _container = _compositor.CreateContainerVisual();
-        _track = _compositor.CreateColorBrush(Palette.Fill);
         Gauge = new(painter, size);
-        _container.Children.InsertAtTop(_line = painter.CreateSprite(_track, default, size));
+        _container.Children.InsertAtTop(_line = painter.CreateSprite(_compositor.CreateColorBrush(Palette.Fill), default, size));
         _container.Children.InsertAtTop(Gauge.Visual);
         Place(position, size.X);
     }
@@ -466,19 +400,21 @@ abstract class GaugeControl : Control
     protected void Add(Visual visual) => _container.Children.InsertAtTop(visual);
 
     protected float FractionAt(Vector2 point) => Math.Clamp((point.X - Position.X) / Size.X, 0, 1);
-
-    public override void Hover(bool isOver) => _compositor.Recolor(_track, isOver && IsEnabled ? Palette.FillLit : Palette.Fill, 120);
 }
 
-/// <summary>Кнопка карточки: один значок или слово, а подложка появляется только под курсором.</summary>
+/// <summary>Кнопка карточки: один значок или слово. Подложки у неё нет: под курсором значок подрастает, а слово белеет.</summary>
 sealed class GlyphButton : Control
 {
-    const float Radius = 17;
+    /// <summary>Во сколько раз значок больше под курсором и меньше, пока его нажимают.</summary>
+    const float Grown = 1.14f, Shrunk = 0.9f;
 
     readonly Compositor _compositor;
-    readonly CompositionColorBrush _background, _ink;
+    readonly CompositionColorBrush _ink;
     readonly TextLabel? _label;
+    readonly bool _isWord; // от увеличения буквы расплылись бы
     readonly Action _click;
+    string _glyph = "";
+    Color _color = Palette.Ink;
     bool _isOver, _isPressed;
 
     /// <param name="center">Середина кнопки.</param>
@@ -489,18 +425,14 @@ sealed class GlyphButton : Control
     /// <param name="style">Чем набран значок или слово.</param>
     public GlyphButton(Painter painter, Vector2 center, Vector2 size, TextStyle style, Action click, Func<CompositionBrush, Visual>? draw = null) : base(center - size / 2, size)
     {
-        (_compositor, _click) = (painter.Compositor, click);
-        _background = _compositor.CreateColorBrush(Palette.White(0));
+        (_compositor, _click, _isWord) = (painter.Compositor, click, style.Font.StartsWith("Segoe UI"));
         _ink = _compositor.CreateColorBrush(Palette.Ink);
         var container = _compositor.CreateContainerVisual();
         container.Offset = new(painter.Align(Position), 0);
         container.Size = size;
         container.CenterPoint = new(size / 2, 0);
-        var shape = painter.CreateSprite(_background, default, size);
-        shape.Clip = painter.CreateRoundClip(size, MathF.Min(Radius, size.Y / 2));
-        container.Children.InsertAtTop(shape);
         if (draw is not null) container.Children.InsertAtTop(draw(_ink));
-        else container.Children.InsertAtTop((_label = new(painter, style, new(0, style.Font.StartsWith("Segoe UI") ? -1 : 0), size, TextAlignment.Center)).Visual); // заглавные буквы Segoe стоят чуть ниже середины строки
+        else container.Children.InsertAtTop((_label = new(painter, style, new(0, _isWord ? -1 : 0), size, TextAlignment.Center)).Visual); // заглавные буквы Segoe стоят чуть ниже середины строки
         Visual = container;
     }
 
@@ -518,19 +450,31 @@ sealed class GlyphButton : Control
     }
 
     /// <param name="glyph">Не нужен, если значок нарисован.</param>
+    /// <param name="color">Каким он нарисован, пока курсор не на нём.</param>
     public void Set(string glyph, Color color, bool isEnabled = true)
     {
-        IsEnabled = isEnabled;
-        if (!isEnabled) color = Palette.Faint;
-        _label?.Set(glyph, color);
+        bool wasEnabled = IsEnabled;
+        (_glyph, _color, IsEnabled) = (glyph, color, isEnabled);
+        Paint();
+        if (_isOver && isEnabled != wasEnabled) Settle();
+    }
+
+    void Paint()
+    {
+        var color = !IsEnabled ? Palette.Faint : _isOver ? Palette.Ink : _color;
+        _label?.Set(_glyph, color);
         if (_label is null && !_ink.Color.Equals(color)) _ink.Color = color;
     }
+
+    Vector3 Rest => new(_isOver && IsEnabled && !_isWord ? Grown : 1);
+    void Settle() => _compositor.Ease(Visual, "Scale", Rest, 150);
 
     public override void Hover(bool isOver)
     {
         if (_isOver == isOver) return;
         _isOver = isOver;
-        _compositor.Recolor(_background, isOver && IsEnabled ? Palette.Hover : Palette.White(0), 120);
+        Paint();
+        Settle();
     }
 
     public override void Press(Vector2 point) => SetPressed(true);
@@ -546,15 +490,15 @@ sealed class GlyphButton : Control
     {
         if (_isPressed == isPressed) return;
         _isPressed = isPressed;
-        if (IsEnabled || !isPressed) _compositor.Spring(Visual, "Scale", new(isPressed ? 0.9f : 1), new(0.28, 0.6));
+        if (IsEnabled || !isPressed) _compositor.Spring(Visual, "Scale", isPressed ? new(Shrunk) : Rest, new(0.28, 0.6));
     }
 
     /// <summary>Подпрыгивает: щелчок что-то изменил.</summary>
     public void Pop()
     {
         Visual.StopAnimation("Scale");
-        Visual.Scale = new(1.3f);
-        _compositor.Spring(Visual, "Scale", new(1), new(0.35, 0.45));
+        Visual.Scale = new(1.35f);
+        _compositor.Spring(Visual, "Scale", Rest, new(0.35, 0.45));
     }
 }
 

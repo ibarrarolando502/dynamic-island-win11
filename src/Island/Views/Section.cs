@@ -11,11 +11,15 @@ abstract class Section
     protected const double Never = double.PositiveInfinity;
 
     readonly List<Control> _controls = [];
+    readonly Section? _parent;
+    bool _isShown = true;
+    double _shownAt = double.NegativeInfinity;
 
     /// <param name="position">Угол раздела в координатах панели.</param>
-    protected Section(Painter painter, Vector2 position)
+    /// <param name="parent">Раздел, частью которого он сам является: спрячут тот — спрячется и этот, и мышь, которая что-то в нём держит, отпустит.</param>
+    protected Section(Painter painter, Vector2 position, Section? parent = null)
     {
-        (Painter, Position) = (painter, position);
+        (Painter, Position, _parent) = (painter, position, parent);
         Visual = painter.Compositor.CreateContainerVisual();
         Visual.Offset = new(painter.Align(position), 0);
     }
@@ -25,10 +29,10 @@ abstract class Section
     public Vector2 Position { get; }
 
     /// <summary>Спрятанный раздел не отвечает на мышь. Как он исчезает с экрана, решает тот, кто его прячет.</summary>
-    public bool IsShown { get; private set; } = true;
+    public bool IsShown => _isShown && _parent?.IsShown != false;
 
     /// <summary>Когда раздел сменил собой другой прямо под курсором; у постоянных и у тех, что открываются рядом, — «всегда».</summary>
-    public double ShownAt { get; private set; } = double.NegativeInfinity;
+    public double ShownAt => Math.Max(_shownAt, _parent?.ShownAt ?? double.NegativeInfinity);
 
     /// <summary>Элемент под курсором; от него зависят подписи.</summary>
     public Control? Hovered { get; set; }
@@ -41,8 +45,8 @@ abstract class Section
     /// <param name="isBeside">Раздел открывается рядом с курсором, а не под ним. Случайно по нему не щёлкнуть, и самый быстрый щелчок — нарочный.</param>
     public void Show(bool isShown, bool isBeside = false)
     {
-        if (isShown && !IsShown) ShownAt = isBeside ? double.NegativeInfinity : Clock.Now;
-        IsShown = isShown;
+        if (isShown && !_isShown) _shownAt = isBeside ? double.NegativeInfinity : Clock.Now;
+        _isShown = isShown;
     }
 
     /// <summary>То же на глазах: новое ждёт, пока остров подрастёт, а прежнее исчезает сразу, ему уже негде стоять.</summary>

@@ -9,13 +9,13 @@ namespace Island.Views;
 
 /// <summary>
 /// Выбор месяца и года на том же месте, где стояли дни. Сверху три года: посередине показанный, по краям соседние, и за них идут дальше;
-/// под ними в тех же трёх столбцах двенадцать месяцев. Отмечены они, как дни: красным — нынешний, светлым — показанный.
+/// под ними в тех же трёх столбцах двенадцать месяцев. Отмечены они, как дни: красным — нынешний, белым — показанный, а под курсором подрастают.
 /// </summary>
 sealed class MonthPicker : Control
 {
     const int Columns = 3, Rows = 4;
     const float YearHeight = 20, MonthsTop = 28;
-    static readonly Vector2 s_cell = new(MonthView.Dimensions.X / Columns, 34), s_pill = new(50, 28), s_yearPill = new(44, 22);
+    static readonly Vector2 s_cell = new(MonthView.Dimensions.X / Columns, 34), s_pill = new(50, 28), s_yearCell = new(s_cell.X, YearHeight);
     static readonly Vector2 s_size = new(MonthView.Dimensions.X, MonthsTop + Rows * s_cell.Y);
 
     readonly Painter _painter;
@@ -23,8 +23,11 @@ sealed class MonthPicker : Control
     readonly Action _close;
     readonly ContainerVisual _container;
     CompositionDrawingSurface? _yearsPicture;
-    SpriteVisual _years = null!, _hover = null!, _chosen = null!, _current = null!;
-    DateTime _month;
+    CompositionDrawingSurface _monthsPicture = null!;
+    SpriteVisual _years = null!, _chosen = null!, _current = null!;
+    Lens _month = null!, _year = null!; // то, на что навели
+    (int Chosen, int Current) _painted; // какие месяцы отмечены на картинке
+    DateTime _shown;
     int _paintedYear;
     int? _hovered, _pressed, _marked;
 
@@ -66,17 +69,10 @@ sealed class MonthPicker : Control
     void Create()
     {
         var compositor = _painter.Compositor;
-        _chosen = Pill(Palette.White(0.2));
+        _chosen = Pill(Palette.Ink);
         _current = Pill(Palette.Red);
-        _hover = Pill(Palette.Hover);
-
-        var months = _painter.CreateSurface(new(s_size.X, Rows * s_cell.Y));
-        _painter.Paint(months, context =>
-        {
-            for (int i = 0; i < Rows * Columns; i++)
-                _painter.Write(context, WindowsLook.ShortMonth(new(2000, i + 1, 1)), TextStyle.Strong, new Vector2(i % Columns, i / Columns) * s_cell - new Vector2(0, 1), s_cell, Palette.Ink);
-        });
-        _container.Children.InsertAtTop(_painter.CreateSprite(months, new(0, MonthsTop)));
+        _monthsPicture = _painter.CreateSurface(new(s_size.X, Rows * s_cell.Y));
+        _container.Children.InsertAtTop(_painter.CreateSprite(_monthsPicture, new(0, MonthsTop)));
 
         _yearsPicture = _painter.CreateSurface(new(s_size.X, YearHeight));
         _years = _painter.CreateSprite(_yearsPicture, default);
@@ -84,6 +80,8 @@ sealed class MonthPicker : Control
         window.Clip = compositor.CreateRectangleClip(0, 0, s_size.X, YearHeight);
         window.Children.InsertAtTop(_years);
         _container.Children.InsertAtTop(window);
+        (_month, _year) = (new(_painter, s_cell, s_cell.Y, TextStyle.Strong with { Size = 17 }), new(_painter, s_yearCell, YearHeight, TextStyle.Small with { Size = 15.5f }));
+        foreach (var lens in (ReadOnlySpan<Lens>)[_month, _year]) _container.Children.InsertAtTop(lens.Visual);
 
         SpriteVisual Pill(Color color)
         {
@@ -98,7 +96,7 @@ sealed class MonthPicker : Control
     /// <param name="month">Показанный месяц.</param>
     public void Update(DateTime today, DateTime month)
     {
-        _month = month;
+        _shown = month;
         if (!IsOpen) return;
         if (_paintedYear != month.Year)
         {
@@ -117,6 +115,16 @@ sealed class MonthPicker : Control
         _current.IsVisible = today.Year == month.Year;
         _current.Offset = PlaceOf(Columns + today.Month - 1, s_pill);
 
+        var marks = (month.Month, today.Year == month.Year ? today.Month : 0);
+        if (marks != _painted)
+        {
+            _painted = marks;
+            _painter.Paint(_monthsPicture, context =>
+            {
+                for (int i = 0; i < Rows * Columns; i++)
+                    _painter.Write(context, NameOf(i + 1), TextStyle.Strong, new Vector2(i % Columns, i / Columns) * s_cell - new Vector2(0, 1), s_cell, i + 1 == marks.Item1 && i + 1 != marks.Item2 ? Palette.Body : Palette.Ink);
+            });
+        }
         int cell = Columns + month.Month - 1;
         if (cell == _marked) return;
         var place = PlaceOf(cell, s_pill);
@@ -129,9 +137,11 @@ sealed class MonthPicker : Control
         _marked = cell;
     }
 
+    static string NameOf(int month) => WindowsLook.ShortMonth(new(2000, month, 1));
+
     // Клетки: сначала три года, потом двенадцать месяцев.
-    Vector3 PlaceOf(int cell, Vector2 size) =>
-        new(_painter.Align(new Vector2((cell % Columns + 0.5f) * s_cell.X, cell < Columns ? YearHeight / 2 : MonthsTop + (cell / Columns - 0.5f) * s_cell.Y) - size / 2), 0);
+    static Vector2 MiddleOf(int cell) => new((cell % Columns + 0.5f) * s_cell.X, cell < Columns ? YearHeight / 2 : MonthsTop + (cell / Columns - 0.5f) * s_cell.Y);
+    Vector3 PlaceOf(int cell, Vector2 size) => new(_painter.Align(MiddleOf(cell) - size / 2), 0);
 
     int? CellAt(Vector2 point)
     {
@@ -145,11 +155,21 @@ sealed class MonthPicker : Control
     {
         if (cell == _hovered) return;
         _hovered = cell;
-        _hover.IsVisible = cell is not null;
-        if (cell is not { } at) return;
-        var size = at < Columns ? s_yearPill : s_pill;
-        if (_hover.Size != size) (_hover.Size, _hover.Clip) = (size, _painter.CreateRoundClip(size, size.Y / 2));
-        _hover.Offset = PlaceOf(at, size);
+        if (cell is not { } at || at >= Columns && (at - Columns + 1 == _painted.Chosen || at - Columns + 1 == _painted.Current)) // отмеченным расти незачем
+        {
+            _month?.Hide();
+            _year?.Hide();
+        }
+        else if (at < Columns)
+        {
+            _month.Hide();
+            _year.Show($"{_shown.Year + at - 1}", at == 1 ? Palette.Red : Palette.Ink, MiddleOf(at));
+        }
+        else
+        {
+            _year.Hide();
+            _month.Show(NameOf(at - Columns + 1), Palette.Ink, MiddleOf(at) - new Vector2(0, 1));
+        }
     }
 
     public override void Move(Vector2 point) => Light(CellAt(point));
@@ -166,10 +186,14 @@ sealed class MonthPicker : Control
         var pressed = _pressed;
         _pressed = null;
         if (pressed is not { } cell || point is not { } at || CellAt(at) != cell) return;
-        if (cell is 0 or 2) _go(_month.AddYears(cell - 1));
+        if (cell is 0 or 2)
+        {
+            Light(null); // год на этом месте сейчас станет другим
+            _go(_shown.AddYears(cell - 1));
+        }
         else
         {
-            if (cell >= Columns) _go(new(_month.Year, cell - Columns + 1, 1));
+            if (cell >= Columns) _go(new(_shown.Year, cell - Columns + 1, 1));
             _close(); // и по самому году: он уже выбран
         }
     }

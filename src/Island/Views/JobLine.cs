@@ -25,7 +25,7 @@ sealed class JobLine : Section
         _bar = Add(new Bar(painter));
         const string word = "Остановить";
         float length = painter.Measure(word, TextStyle.Strong);
-        _stop = Add(new WordButton(painter, new(right - length, middle - LineHeight / 2), new(length, LineHeight), new(9, 5), new(9, 7), TextStyle.Strong, word, stop));
+        _stop = Add(new WordButton(painter, new(right - length, middle - LineHeight / 2), new(length, LineHeight), new(9, 7), TextStyle.Strong, word, stop));
     }
 
     public override double Update(double now) => Never;
@@ -36,7 +36,7 @@ sealed class JobLine : Section
         _title.Set(title, Palette.Ink);
         float left = _left + Painter.Measure(title, TextStyle.Strong) + SpaceBetween;
         _stop.Show(job.IsBusy);
-        _stop.Set(isChosen: false);
+        _stop.Set(Palette.Soft);
         _bar.Show(job is { IsBusy: true, Progress: not null });
         if (_bar.IsVisible)
         {

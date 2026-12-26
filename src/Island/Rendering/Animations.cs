@@ -26,6 +26,15 @@ static class Animations
             target.StartAnimation(property, spring);
         }
 
+        /// <summary>Отклик на курсор: он пробегает по элементам и по нескольку раз за кадр, и пружине здесь не место, см. выше.</summary>
+        public void Ease(CompositionObject target, string property, Vector3 to, int milliseconds)
+        {
+            var move = compositor.CreateVector3KeyFrameAnimation();
+            move.InsertKeyFrame(1, to, compositor.CreateCubicBezierEasingFunction(new(0.2f, 0.8f), new(0.2f, 1)));
+            move.Duration = TimeSpan.FromMilliseconds(milliseconds);
+            target.StartAnimation(property, move);
+        }
+
         public void Fade(Visual target, float to, int milliseconds, int delay = 0)
         {
             var fade = compositor.CreateScalarKeyFrameAnimation();

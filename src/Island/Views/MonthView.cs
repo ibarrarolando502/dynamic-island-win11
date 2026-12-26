@@ -11,7 +11,7 @@ namespace Island.Views;
 /// <summary>
 /// Месяц, как на образце concept/calendar.png: его листают и в нём выбирают день. Дней соседних месяцев в нём нет, и последняя неделя бывает лишней:
 /// сколько места занято, говорит <see cref="Bottom"/>. Все числа нарисованы одной картинкой: сорок две отдельные надписи заняли бы
-/// больше памяти, а под курсором хватает одного кружка, который переезжает с клетки на клетку.
+/// больше памяти, а под курсором хватает одной, которая переезжает с клетки на клетку, см. <see cref="Lens"/>.
 /// </summary>
 sealed class MonthView : Control
 {
@@ -25,7 +25,8 @@ sealed class MonthView : Control
     /// <summary>Точка нарисована буквой; на такую долю размера шрифта её середина ниже середины строки.</summary>
     const float DotLift = 0.16f;
 
-    readonly record struct Look(MonthGrid Grid, DateTime Today);
+    /// <param name="Chosen">Клетка выбранного дня: число в ней чёрное, под ним белый кружок.</param>
+    readonly record struct Look(MonthGrid Grid, DateTime Today, int? Chosen);
     /// <param name="Today">Отметка сегодняшнего дня: она лежит под числами и ездит вместе с ними.</param>
     sealed record Layer(ContainerVisual Visual, SpriteVisual Today, CompositionDrawingSurface Surface);
 
@@ -33,7 +34,8 @@ sealed class MonthView : Control
     readonly Action<DateTime> _pick;
     readonly ContainerVisual _container;
     readonly CompositionDrawingSurface _names;
-    readonly SpriteVisual _hover, _ring;
+    readonly SpriteVisual _ring;
+    readonly Lens _lens;
     /// <summary>Что отмечено у дня: события точкой под числом, праздник красным.</summary>
     const byte HasEvents = 1, Holiday = 2;
 
@@ -57,20 +59,14 @@ sealed class MonthView : Control
 
         _names = painter.CreateSurface(new(Dimensions.X, Header));
         _container.Children.InsertAtTop(painter.CreateSprite(_names, default));
-        _ring = Circle(Palette.White(0.2));
+        _ring = painter.CreateSprite(compositor.CreateColorBrush(Palette.Ink), default, s_mark);
+        _ring.Clip = painter.CreateRoundClip(s_mark, s_mark.Y / 2);
         _ring.Opacity = 0;
-        _hover = Circle(Palette.Hover);
-        _hover.IsVisible = false;
+        _container.Children.InsertAtTop(_ring);
         _shown = CreateLayer();
+        _lens = new(painter, s_cell, 19.5f, TextStyle.Figures(18)); // точка под числом остаётся на виду
+        _container.Children.InsertAtTop(_lens.Visual);
         Go(WindowsLook.Now, isAnimated: false);
-
-        SpriteVisual Circle(Color color)
-        {
-            var circle = painter.CreateSprite(compositor.CreateColorBrush(color), default, s_mark);
-            circle.Clip = painter.CreateRoundClip(s_mark, s_mark.Y / 2);
-            _container.Children.InsertAtTop(circle);
-            return circle;
-        }
     }
 
     /// <summary>Где под последней неделей месяца кончается занятое место, от верха самого месяца.</summary>
@@ -131,7 +127,7 @@ sealed class MonthView : Control
         layer.Offset = new(_painter.Align(new(0, Header)), 0);
         layer.Children.InsertAtTop(today);
         layer.Children.InsertAtTop(_painter.CreateSprite(surface, default));
-        _container.Children.InsertAtTop(layer);
+        _container.Children.InsertAbove(layer, _ring);
         return new(layer, today, surface);
     }
 
@@ -140,7 +136,8 @@ sealed class MonthView : Control
     /// <param name="isHoliday">Официальный ли это выходной.</param>
     public void Update(DateTime today, DateTime? selected, Func<DateTime, int> count, Func<DateTime, bool> isHoliday)
     {
-        var look = new Look(Grid, today.Date);
+        int? chosen = selected is { } day && Grid.IsOwn(day) ? Grid.CellOf(day) : null;
+        var look = new Look(Grid, today.Date, chosen);
         bool isChanged = look != _painted;
         for (int cell = 0; cell < MonthGrid.Cells; cell++)
         {
@@ -154,13 +151,14 @@ sealed class MonthView : Control
             _shown.Today.IsVisible = look.Grid.IsOwn(look.Today);
             if (look.Grid.CellOf(look.Today) is { } its) _shown.Today.Offset = new(PlaceOf(its) - new Vector2(0, _painter.Align(new(0, Header)).Y), 0);
             _painter.Paint(_shown.Surface, PaintDays);
+            Light(_hovered); // под курсором теперь может быть другое число
         }
         if (_paintedNames != WindowsLook.FirstDayOfWeek)
         {
             _paintedNames = WindowsLook.FirstDayOfWeek;
             _painter.Paint(_names, PaintNames);
         }
-        PutRing(selected is { } day && look.Grid.IsOwn(day) ? look.Grid.CellOf(day) : null);
+        PutRing(chosen);
     }
 
     /// <summary>Кружок переезжает к выбранному дню, а если среди клеток его нет, исчезает.</summary>
@@ -198,15 +196,27 @@ sealed class MonthView : Control
         var cell = CellAt(point);
         if (cell == _hovered) return;
         _hovered = cell;
-        _hover.IsVisible = cell is not null;
-        if (cell is { } at) _hover.Offset = new(PlaceOf(at), 0);
+        Light(cell);
+    }
+
+    /// <summary>Число под курсором подрастает. Отмеченным расти незачем: кружок у них и так свой.</summary>
+    void Light(int? cell)
+    {
+        if (cell is not { } at || !_painted.Grid.IsOwn(_painted.Grid[at]) || at == _painted.Chosen || _painted.Grid[at] == _painted.Today) _lens.Hide();
+        else _lens.Show($"{_painted.Grid[at].Day}", ColorOf(at), new Vector2(at % MonthGrid.Columns + 0.5f, at / MonthGrid.Columns + 0.5f) * s_cell + new Vector2(0, Header));
+    }
+
+    Color ColorOf(int cell)
+    {
+        var day = _painted.Grid[cell];
+        return cell == _painted.Chosen && day != _painted.Today ? Palette.Body : day == _painted.Today ? Palette.Ink : (_marks[cell] & Holiday) != 0 ? Palette.Red : IsWeekend(day.DayOfWeek) ? Palette.Quiet : Palette.Ink;
     }
 
     public override void Hover(bool isOver)
     {
         if (isOver) return; // где именно курсор, скажет Move
         _hovered = null;
-        _hover.IsVisible = false;
+        _lens.Hide();
     }
 
     public override void Press(Vector2 point) => _pressed = CellAt(point);
@@ -236,16 +246,15 @@ sealed class MonthView : Control
 
     void PaintDays(DrawingContext context)
     {
-        var (grid, today) = _painted;
+        var (grid, today, chosen) = _painted;
         for (int cell = 0; cell < MonthGrid.Cells; cell++)
         {
             var day = grid[cell];
             if (!grid.IsOwn(day)) continue;
             var corner = new Vector2(cell % MonthGrid.Columns, cell / MonthGrid.Columns) * s_cell;
-            var color = day == today ? Palette.Ink : (_marks[cell] & Holiday) != 0 ? Palette.Red : IsWeekend(day.DayOfWeek) ? Palette.Quiet : Palette.Ink;
-            _painter.Write(context, $"{day.Day}", s_day, corner, s_cell, color);
-            // Точки — буквы, а не фигуры: см. CreateLayer. На красном кружке сегодняшнего дня ей нет места, его события и так рядом.
-            if ((_marks[cell] & HasEvents) != 0 && day != today) _painter.Write(context, "·", s_dot, corner + new Vector2(0, DotsAt - s_cell.Y / 2 - DotSize * DotLift), s_cell, Palette.Quiet);
+            _painter.Write(context, $"{day.Day}", s_day, corner, s_cell, ColorOf(cell));
+            // Точки — буквы, а не фигуры: см. CreateLayer. На кружке сегодняшнего и выбранного дня ей нет места, их события и так рядом.
+            if ((_marks[cell] & HasEvents) != 0 && day != today && cell != chosen) _painter.Write(context, "·", s_dot, corner + new Vector2(0, DotsAt - s_cell.Y / 2 - DotSize * DotLift), s_cell, Palette.Quiet);
         }
     }
 }

@@ -177,6 +177,14 @@ static class DemoServices
             _chosen = Array.IndexOf(s_devices, device);
             Changed?.Invoke();
         }
+
+        public void Mark(SoundDevice device, bool isHeadphones)
+        {
+            var its = new SoundTraits(device.Name, Form: 1);
+            var kind = its.Kind(hasBattery: device.Id == "1", isHeadphones);
+            s_devices[Array.IndexOf(s_devices, device)] = device with { Kind = kind, Name = its.NameAs(kind) };
+            Changed?.Invoke();
+        }
     }
 
     sealed class Stars : IFavorites

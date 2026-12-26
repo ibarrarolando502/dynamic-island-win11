@@ -40,7 +40,7 @@ sealed class CalendarCard : Card
     readonly EventChip[] _chips = new EventChip[MaxChips];
     readonly TextField _line;
     readonly WordButton _restore, _back;
-    readonly ClickArea _head;
+    readonly ClickArea _head, _title; // день слева и название месяца
     (DateTime From, DateTime To) _loaded; // за какие дни спрошены события
 
     DateTime _today;
@@ -72,10 +72,10 @@ sealed class CalendarCard : Card
             _head!.Renew(); // слово тут же исчезнет, и второй щелчок двойного начал бы новое событие
         });
         Visual.Children.Remove(_back.Visual);
-        _head = Add(new ClickArea(painter, new(Side - 10, HeadTop - 5), new(ChipWidth + 12, NumberTop + NumberHeight - HeadTop + 6), 12, BeginEvent));
+        _head = Add(new ClickArea(painter, new(Side - 10, HeadTop - 5), new(ChipWidth + 12, NumberTop + NumberHeight - HeadTop + 6), BeginEvent));
         Visual.Children.InsertAtTop(_back.Visual);
         _picker = Register(new MonthPicker(painter, new(s_monthLeft, HeadTop), month => TurnTo(month, isAnimated: false), () => Pick(false)));
-        Add(new ClickArea(painter, new(s_monthLeft - 8, HeadTop - 4), new(MonthView.Dimensions.X + 10, HeadHeight + 6), 9, () =>
+        _title = Add(new ClickArea(painter, new(s_monthLeft - 8, HeadTop - 4), new(MonthView.Dimensions.X + 10, HeadHeight + 6), () =>
         {
             Pick(!_picker.IsOpen);
             keyboard(true, false); // месяцы и годы выбирают и стрелками
@@ -109,8 +109,8 @@ sealed class CalendarCard : Card
         WordButton Word(string text, float right, float top, Action click)
         {
             float length = painter.Measure(text, TextStyle.Small);
-            var word = Add(new WordButton(painter, new(right - length, top), new(length, NoteHeight), new(8, 2), new(8, 4), TextStyle.Small, text, click));
-            word.Set(true);
+            var word = Add(new WordButton(painter, new(right - length, top), new(length, NoteHeight), new(8, 4), TextStyle.Small, text, click));
+            word.Set(Palette.Soft);
             word.Show(false);
             return word;
         }
@@ -358,9 +358,9 @@ sealed class CalendarCard : Card
         _dayEvents.Ask(day, day.AddDays(1));
         if (!_picker.IsOpen) _month.Update(time, _preview?.Day ?? _day, date => _monthEvents.On(date)?.Count ?? 0, _holidays.IsDayOff);
         // Месяц справа могли перелистнуть, и тогда число слева осталось бы без своего.
-        _weekday.Set((grid.IsOwn(day) ? WindowsLook.Weekday(day) : $"{WindowsLook.Weekday(day)}, {WindowsLook.Month(day)}").ToUpperInvariant(), Palette.Red);
+        _weekday.Set((grid.IsOwn(day) ? WindowsLook.Weekday(day) : $"{WindowsLook.Weekday(day)}, {WindowsLook.Month(day)}").ToUpperInvariant(), _head.IsOver ? Palette.Red.Lit() : Palette.Red);
         _number.Set($"{day.Day}", Palette.Ink);
-        _monthName.Set(WindowsLook.Month(_month.Month).ToUpperInvariant(), Palette.Red);
+        _monthName.Set(WindowsLook.Month(_month.Month).ToUpperInvariant(), _title.IsOver ? Palette.Red.Lit() : Palette.Red);
         _back.Show(!HasLine && (day != _today || !grid.IsOwn(_today)));
 
         if (!Offers.SequenceEqual(_offers)) (_offers, _offer, _first) = (Offers, 0, 0);

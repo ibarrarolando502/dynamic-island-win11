@@ -34,6 +34,7 @@ abstract class ListCard<T> : Card where T : class
     readonly WordButton? _offer;
     readonly Button _button;
     int _chosen = -1; // выбранное стрелками
+    bool _hasFocus; // на какую-то строку навели или выбрали её стрелками
     T? _chosenItem; // оно само: сверху могло прибавиться, а нажатая следом клавиша относится к нему
 
     /// <param name="word">Слово внизу справа: что сделать со всем списком.</param>
@@ -47,12 +48,12 @@ abstract class ListCard<T> : Card where T : class
         _about = Label(TextStyle.Caption, Side, 0, Width - 2 * Side, 20, TextAlignment.Center);
         _more = Label(TextStyle.Caption, Side, 0, 160, 20);
         float length = painter.Measure(word, TextStyle.Small);
-        _word = Add(new WordButton(painter, new(Width - Side - length, 0), new(length, 20), new(8, 2), new(8, 6), TextStyle.Small, word, DoWithAll));
-        _word.Set(true);
+        _word = Add(new WordButton(painter, new(Width - Side - length, 0), new(length, 20), new(8, 6), TextStyle.Small, word, DoWithAll));
+        _word.Set(Palette.Soft);
         if (offer.Length > 0)
         {
-            _offer = Add(new WordButton(painter, default, new(painter.Measure(offer, TextStyle.Small), 20), new(8, 2), new(8, 6), TextStyle.Small, offer, Fix));
-            _offer.Set(true);
+            _offer = Add(new WordButton(painter, default, new(painter.Measure(offer, TextStyle.Small), 20), new(8, 6), TextStyle.Small, offer, Fix));
+            _offer.Set(Palette.Soft);
         }
         _button = Add(new Button(painter, new((Width - 160) / 2, 88), new(160, 36), TextStyle.Strong, ButtonLook.Main, Fix));
     }
@@ -113,6 +114,7 @@ abstract class ListCard<T> : Card where T : class
         _chosen = Math.Min(_chosen, items.Count - 1); // выбранное убрали: очередь за следующим
         _chosenItem = items.ElementAtOrDefault(_chosen);
         if (wasVisible && _chosen >= 0) _list.Keep(_chosen);
+        _hasFocus = _chosen >= 0 || Hovered is { } over && _list.VisibleCells.Any(cell => cell.Controls.Contains(over));
         _list.Update(items, Hovered);
 
         var blank = items.Count == 0 ? WhenBlank : default;
@@ -147,12 +149,12 @@ abstract class ListCard<T> : Card where T : class
         readonly Cross _remove;
         readonly PictureView _icon;
         readonly TextLabel _title, _text, _side;
-        bool _isLit;
+        bool _isAside;
 
         public Line(Painter painter, Vector2 position, ListCard<T> card) : base(painter)
         {
             (_painter, _card, _corner) = (painter, card, position + new Vector2(Reach, 0));
-            _area = new(painter, position, new(Width - 2 * (Side - Reach), RowHeight), 16, () => { if (Item is { } item) card.Choose(item, isByKey: false); }) { IsRow = true };
+            _area = new(painter, position, new(Width - 2 * (Side - Reach), RowHeight), () => { if (Item is { } item) card.Choose(item, isByKey: false); });
             _icon = new(painter, _corner + new Vector2(0, (RowHeight - IconSize) / 2), IconSize, 9);
             float room = Width - 2 * Side - TextLeft;
             _title = new(painter, TextStyle.Strong, default, new(room, 20));
@@ -180,10 +182,11 @@ abstract class ListCard<T> : Card where T : class
             _side.Set(isHovered ? "" : look.Side, Palette.Quiet);
             _remove.Reveal(isHovered);
 
-            bool isLit = isHovered || _card.Items.ElementAtOrDefault(_card._chosen) is { } chosen && _card.IsSame(chosen, item);
-            if (isLit == _isLit) return;
-            _isLit = isLit;
-            _area.IsLit = isLit;
+            // Строку под курсором и выбранную стрелками видно по тому, что остальные притихли.
+            bool isAside = _card._hasFocus && !isHovered && !(_card.Items.ElementAtOrDefault(_card._chosen) is { } chosen && _card.IsSame(chosen, item));
+            if (isAside == _isAside) return;
+            _isAside = isAside;
+            _painter.Compositor.Fade(Visual, isAside ? 0.45f : 1, 160);
         }
 
         int Count(string text)

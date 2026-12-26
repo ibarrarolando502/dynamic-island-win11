@@ -77,14 +77,14 @@ sealed class TipsCard : Card
         _enable.Show(false);
         Arrange();
 
-        // Подложка под курсором шире слова, а само слово стоит вровень с текстом.
+        // Нажимать можно и чуть мимо слова, а само оно стоит вровень с текстом.
         GlyphButton Word(string text, bool isRight, Action click, Color? color = null)
         {
             const float reach = 12;
             float length = painter.Measure(text, TextStyle.Strong);
             float middle = isRight ? Width - Side - length / 2 : Side + length / 2;
             var button = Register(new GlyphButton(painter, new(middle, BarHeight / 2), new(length + 2 * reach, BarHeight), TextStyle.Strong, click));
-            button.Set(text, color ?? Palette.Ink);
+            button.Set(text, color ?? Palette.Soft);
             _bar.Children.InsertAtTop(button.Visual);
             return button;
         }
@@ -318,7 +318,7 @@ sealed class TipsCard : Card
         const float height = 40, cell = 34;
         string time = WindowsLook.Time(WindowsLook.Now);
         float width = 8 + 3 * cell + 10 + Painter.Measure(time, TextStyle.Body) + 16;
-        Plate(picture, default, new(width, height), 12, Paint(Palette.Hover));
+        Plate(picture, default, new(width, height), 12, Paint(Palette.Plate));
         Plate(picture, new(8 + cell, 4), new(cell, height - 8), 8, Paint(Palette.FillLit)); // будто на значке курсор
         Put(picture, TextStyle.Icon(12), Icons.Up, Palette.Quiet, new(8, 0), new(cell, height), TextAlignment.Center);
         _icon = new(Painter, new(8 + cell + (cell - 24) / 2, (height - 24) / 2), 24, 0);

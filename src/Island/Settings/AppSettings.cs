@@ -125,8 +125,15 @@ internal sealed class AppSettings
     /// <summary>На сколько ставили таймер в прошлый раз, в секундах: с этого времени ползунок и начинает.</summary>
     public TimeSpan Timer
     {
-        get => Read(Key, nameof(Timer)) is int seconds && seconds >= TimerScale.Fine.TotalSeconds && seconds <= TimerScale.Longest.TotalSeconds ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromMinutes(15);
+        get => Read(Key, nameof(Timer)) is int seconds && seconds > 0 && seconds <= TimerScale.Longest.TotalSeconds ? TimeSpan.FromSeconds(seconds) : TimeSpan.FromMinutes(15);
         set => Write(Key, nameof(Timer), (int)value.TotalSeconds);
+    }
+
+    /// <summary>Устройства звука, о которых сказали, наушники это или нет: «номер=Headphones», «номер=Speakers».</summary>
+    public string[] SoundKinds
+    {
+        get => Read(Key, nameof(SoundKinds)) as string[] ?? [];
+        set => Write(Key, nameof(SoundKinds), value.Length > 0 ? value : null);
     }
 
     /// <summary>Папки, куда недавно перемещали файлы с полки.</summary>

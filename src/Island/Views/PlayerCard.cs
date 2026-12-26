@@ -160,6 +160,13 @@ sealed class PlayerCard : Card
     /// <summary>Короткий ответ у нижнего края карточки.</summary>
     public required Action<string, string> Say { get; init; }
 
+    /// <summary>Правый щелчок по строке говорит, что это такое на самом деле: Windows зовёт «Динамиками» и наушники, а остров мог и не догадаться.</summary>
+    public override void RightClick(Control? control)
+    {
+        if (_list.At(control) is not { Kind: not SoundDeviceKind.Monitor } device) return;
+        _devices.Mark(device, isHeadphones: device.Kind != SoundDeviceKind.Headphones);
+    }
+
     public override void Scroll(int steps)
     {
         if (_list is { IsShown: true, CanScroll: true, Hovered: not null }) _list.Scroll(steps);

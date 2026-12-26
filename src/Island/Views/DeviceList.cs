@@ -90,6 +90,10 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
         _thumb.Offset = new(Painter.Align(new(Card.Width - 10, _top + inset + track * _first / _items.Count)), 0);
     }
 
+    /// <summary>Устройство, на строку которого навели.</summary>
+    /// <returns>null, если это не строка списка.</returns>
+    public SoundDevice? At(Control? control) => (control as Row)?.Device;
+
     void Choose(SoundDevice device)
     {
         if (device.Id == _current && _wanted.Length == 0) return;
@@ -100,12 +104,11 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
     /// <summary>Одно устройство. Как и у остальных слов острова, белым написано выбранное и то, что под курсором.</summary>
     sealed class Row : Control
     {
-        const float Side = 27, Reach = 13, IconSize = 17, TextLeft = Side + IconSize + 13, Gap = 8, CheckRoom = 26, Radius = 12;
+        const float Side = 27, Reach = 13, IconSize = 17, TextLeft = Side + IconSize + 13, Gap = 8, CheckRoom = 26;
 
         readonly Painter _painter;
         readonly Action<SoundDevice> _choose;
         readonly ContainerVisual _container;
-        readonly CompositionColorBrush _background;
         readonly TextLabel _icon, _what, _whose, _check;
         SoundDevice? _device;
         bool _isChosen, _isOver;
@@ -114,19 +117,17 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
         {
             (_painter, _choose) = (painter, choose);
             _container = painter.Compositor.CreateContainerVisual();
-            _background = painter.Compositor.CreateColorBrush(Palette.White(0));
-            var plate = painter.CreateSprite(_background, default, Size);
-            plate.Clip = painter.CreateRoundClip(Size, Radius);
             const float room = Card.Width - Side - CheckRoom - TextLeft;
             _icon = new(painter, TextStyle.Icon(IconSize), new(Reach, 0), new(IconSize + 4, RowHeight));
             _what = new(painter, TextStyle.Strong, new(TextLeft - Side + Reach, -1), new(room, RowHeight));
             _whose = new(painter, TextStyle.Body, default, new(room, RowHeight));
             _check = new(painter, TextStyle.Icon(14), new(Size.X - Reach - CheckRoom, 0), new(CheckRoom, RowHeight), TextAlignment.Right);
-            foreach (var visual in (ReadOnlySpan<Visual>)[plate, _icon.Visual, _what.Visual, _whose.Visual, _check.Visual]) _container.Children.InsertAtTop(visual);
+            foreach (var visual in (ReadOnlySpan<Visual>)[_icon.Visual, _what.Visual, _whose.Visual, _check.Visual]) _container.Children.InsertAtTop(visual);
         }
 
         public override Visual Visual => _container;
         protected override Vector2 Padding => Vector2.Zero;
+        public SoundDevice? Device => _device;
 
         /// <summary>Строки сдвигаются, когда трек сменяется эфиром. Начатый щелчок метил тогда в другую.</summary>
         public void Place(float top, bool isSeen)
@@ -164,7 +165,6 @@ sealed class DeviceList(Painter painter, Action<SoundDevice> choose) : Section(p
         public override void Hover(bool isOver)
         {
             _isOver = isOver;
-            _painter.Compositor.Recolor(_background, isOver ? Palette.Hover : Palette.White(0), 120);
             Paint();
         }
 

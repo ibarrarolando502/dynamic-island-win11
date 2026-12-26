@@ -64,6 +64,7 @@ internal struct PropertyKey
 {
     public static readonly PropertyKey FriendlyName = new() { Format = new("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 14 };
     public static readonly PropertyKey FormFactor = new() { Format = new("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"), Id = 0 };
+    public static readonly PropertyKey Icon = new() { Format = new("259ABFFC-50A7-47CE-AF08-68C9A7D73366"), Id = 12 };
 
     public Guid Format;
     public uint Id;
@@ -195,6 +196,49 @@ internal static unsafe class CoreAudio
     }
 
     public static void Release(object? wrapper) => ((ComObject?)wrapper)?.FinalRelease();
+}
+
+/// <summary>Гнездо, в которое воткнуто устройство. Знает о нём драйвер, а дорога к нему идёт через описание самой звуковой карты.</summary>
+static unsafe class AudioJack
+{
+    static readonly Guid s_topology = new("2A07407E-6497-4A18-9787-32F79BD0D98F"), s_part = new("AE2DE0E4-5BCA-4F2D-AA46-5D13F8FDB3A9"), s_jacks = new("4509F757-2D46-4637-8E62-CE7DB944F57B");
+
+    /// <summary>KSJACK_DESCRIPTION</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    struct Description
+    {
+        public uint Channels, Color, Connection, Side, Case, Port;
+        public int IsConnected;
+    }
+
+    /// <summary>Воткнуто ли что-нибудь обычным круглым штекером и спереди ли. У встроенных динамиков, USB и Bluetooth такого гнезда нет.</summary>
+    public static (bool IsPlugged, bool IsInFront) Of(IMMDevice device)
+    {
+        const uint inProcess = (uint)CLSCTX.CLSCTX_INPROC_SERVER, everywhere = 0x17; // CLSCTX_ALL
+        const uint round = 1, front = 2; // eConnType3Point5mm, eGeoLocFront
+        nint connector = 0, card = 0, part = 0, jacks = 0;
+        bool isPlugged = false, isInFront = false;
+        if (device.Activate(s_topology, inProcess, 0, out nint topology) < 0 || topology == 0) return default;
+        fixed (Guid* partId = &s_part, jacksId = &s_jacks)
+        {
+            if (((delegate* unmanaged<nint, uint, nint*, int>)RawCom.Table(topology)[4])(topology, 0, &connector) >= 0 // GetConnector
+                && ((delegate* unmanaged<nint, nint*, int>)RawCom.Table(connector)[8])(connector, &card) >= 0 // GetConnectedTo
+                && ((delegate* unmanaged<nint, Guid*, nint*, int>)RawCom.Table(card)[0])(card, partId, &part) >= 0
+                && ((delegate* unmanaged<nint, uint, Guid*, nint*, int>)RawCom.Table(part)[13])(part, everywhere, jacksId, &jacks) >= 0) // Activate
+            {
+                uint count = 0;
+                ((delegate* unmanaged<nint, uint*, int>)RawCom.Table(jacks)[3])(jacks, &count);
+                for (uint i = 0; i < count; i++)
+                {
+                    Description its = default;
+                    if (((delegate* unmanaged<nint, uint, Description*, int>)RawCom.Table(jacks)[4])(jacks, i, &its) < 0 || its.IsConnected == 0 || its.Connection != round) continue;
+                    (isPlugged, isInFront) = (true, isInFront || its.Side == front);
+                }
+            }
+        }
+        foreach (nint its in (ReadOnlySpan<nint>)[jacks, part, card, connector, topology]) if (its != 0) Marshal.Release(its);
+        return (isPlugged, isInFront);
+    }
 }
 
 /// <summary>

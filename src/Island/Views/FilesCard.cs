@@ -117,7 +117,7 @@ sealed class FilesCard : Card
         if (canRestore)
         {
             _back ??= Add(new GlyphButton(Painter, new(Width / 2, QuietHeight / 2 + 17), new(170, 34), TextStyle.Strong, () => _shelf.Add([.. _removed.Select(item => item.Path)])));
-            _back.Set($"Вернуть {DayText.Count(_removed.Count, "файл", "файла", "файлов")}", Palette.Ink);
+            _back.Set($"Вернуть {DayText.Count(_removed.Count, "файл", "файла", "файлов")}", Palette.Soft);
         }
         _back?.Show(canRestore);
     }
@@ -255,7 +255,7 @@ sealed class FilesCard : Card
             bool isAsked = _card.IsAsked(item), isLit = isHovered || isAsked, isAside = _card._asked is { File: not null } && !isAsked;
             _remove.Show(item.File is not null && !isAside);
             _remove.Reveal(isHovered && !isAside);
-            _picture.Set(item.File?.Icon, item.File is not { } file ? Icons.Files : file.IsFolder ? Icons.Folder : Icons.File, isLit ? Palette.FillLit : Palette.Hover);
+            _picture.Set(item.File?.Icon, item.File is not { } file ? Icons.Files : file.IsFolder ? Icons.Folder : Icons.File, Palette.Plate);
             _name.Set(item.File is { } its ? Fit(its.Name) : $"Все {item.Count}", isLit ? Palette.Ink : Palette.Quiet);
 
             // Пока речь об одном файле, остальные притихают.
@@ -314,7 +314,7 @@ sealed class FilesCard : Card
                 if (_deeds[i] is not null)
                 {
                     _words[i] ??= Add(new GlyphButton(Painter, new(Side + PictureSize / 2 + column * Step, RowsTop + (i / Columns + 0.5f) * RowStep), s_word, TextStyle.Strong, () => Choose(index)));
-                    _words[i]!.Set(row[column].Name, Palette.Ink);
+                    _words[i]!.Set(row[column].Name, Palette.Soft);
                 }
                 _words[i]?.Show(_deeds[i] is not null, isBeside: true);
             }

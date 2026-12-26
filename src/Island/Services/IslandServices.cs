@@ -31,7 +31,7 @@ sealed record IslandServices(
         media.Start();
         var shelf = new ShelfService(settings, loop);
         var volume = new EndpointVolume(DataFlow.Render, Role.Console);
-        return new(media, volume, new BrightnessService(), new MicrophoneService(), new SoundDevices(volume), new Favorites(), new PowerService(),
+        return new(media, volume, new BrightnessService(), new MicrophoneService(), new SoundDevices(volume, settings), new Favorites(), new PowerService(),
             new SpectrumSource(Equalizer.Bars), new CalendarService(settings), new HolidayService(settings), new NotificationService(settings, hasHistory: true), shelf, new FileJobs(settings, shelf), new SystemMonitor(), new SystemActions());
     }
 

@@ -43,7 +43,7 @@ sealed class TextField : Control
     float _scroll; // сколько начала строки ушло за левый край
     double _changedAt;
     (float X, double At) _clicked;
-    bool _isOver, _isDragging;
+    bool _isDragging;
 
     /// <param name="type">true — взять клавиатуру себе, false — вернуть. Отвечает, у острова ли она теперь.</param>
     /// <param name="copy">Кладёт текст в буфер обмена и отвечает, вышло ли.</param>
@@ -135,13 +135,7 @@ sealed class TextField : Control
 
     // ---- Мышь ----
 
-    public override void Hover(bool isOver)
-    {
-        _isOver = isOver;
-        Recolor();
-    }
-
-    void Recolor() => _painter.Compositor.Recolor(_background, IsTyping || _isOver ? Palette.FillLit : Palette.Fill, 120);
+    void Recolor() => _painter.Compositor.Recolor(_background, IsTyping ? Palette.FillLit : Palette.Fill, 120);
 
     public override void Press(Vector2 point)
     {

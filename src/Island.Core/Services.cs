@@ -77,6 +77,8 @@ public interface ISoundDevices
     void Next();
     /// <summary>Переводит звук на это устройство.</summary>
     void Choose(SoundDevice device);
+    /// <summary>Запоминает, наушники ли это на самом деле: от колонок Windows отличает их не всегда, а догадка острова могла и не оправдаться.</summary>
+    void Mark(SoundDevice device, bool isHeadphones);
 }
 
 /// <summary>Сохранённые треки. Отдать своё «нравится» плееры Windows не умеют, поэтому список ведёт сам остров.</summary>
