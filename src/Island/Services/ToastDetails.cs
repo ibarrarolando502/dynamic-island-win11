@@ -10,13 +10,15 @@ namespace Island.Services;
 
 /// <summary>То, чего слушатель Windows об уведомлении не говорит: кто его прислал и от какого сайта. Всё это есть в разметке, а её Windows хранит в своей базе.</summary>
 /// <param name="Link">Сайт, от имени которого пишет браузер; пусто, если это обычная программа.</param>
+/// <param name="Chat">Разговор, см. <see cref="ToastChat"/>.</param>
+/// <param name="Profile">Профиль браузера.</param>
 /// <param name="IsWaiting">Уведомление ждёт ответа: звонок, будильник.</param>
 /// <param name="Face">Картинка отправителя; null, если программа её не приложила.</param>
 /// <param name="IsLost">Кто прислал, узнать уже не вышло: уведомления в базе нет, а картинку программа стёрла.</param>
 /// <param name="Banner">Включены ли окошки у того, кто его прислал на самом деле.</param>
-sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLost, BannerState Banner)
+sealed record ToastDetails(string Link, string Chat, string Profile, bool IsWaiting, Picture? Face, bool IsLost, BannerState Banner)
 {
-    public static readonly ToastDetails Unknown = new("", false, null, true, BannerState.Unknown);
+    public static readonly ToastDetails Unknown = new("", "", "", false, null, true, BannerState.Unknown);
 
     /// <summary>Параметр, с которым запускается помощник; за ним размер картинки и номера уведомлений.</summary>
     public const string Argument = "--toasts";
@@ -61,7 +63,7 @@ sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLo
 
     static ToastDetails Read(BinaryReader reader, int size)
     {
-        var its = new ToastDetails(reader.ReadString(), reader.ReadBoolean(), null, reader.ReadBoolean(), (BannerState)reader.ReadByte());
+        var its = new ToastDetails(reader.ReadString(), reader.ReadString(), reader.ReadString(), reader.ReadBoolean(), null, reader.ReadBoolean(), (BannerState)reader.ReadByte());
         if (!reader.ReadBoolean()) return its;
         var pixels = new byte[size * size * 4];
         reader.BaseStream.ReadExactly(pixels);
@@ -81,6 +83,8 @@ sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLo
             patience.Change(2 * Patience, Timeout.InfiniteTimeSpan);
             var its = Look(uint.Parse(id), int.Parse(size));
             output.Write(its.Link);
+            output.Write(its.Chat);
+            output.Write(its.Profile);
             output.Write(its.IsWaiting);
             output.Write(its.IsLost);
             output.Write((byte)its.Banner);
@@ -111,7 +115,7 @@ sealed record ToastDetails(string Link, bool IsWaiting, Picture? Face, bool IsLo
         var face = Draw(content.Face, sender, size);
         // Сама Windows квадратную фотографию показывает квадратной. Но у мессенджеров они круглые, а круг просят не все: Edge, например, не просит никогда.
         if (face is not null && (content.IsRound || face.IsFull)) face = face.ToCircle();
-        return new(ToastContent.LinkOf(sender, content.Source), content.IsWaiting, face, content.Face.Length > 0 && face is null, isMuted ? BannerState.Off : BannerState.On);
+        return new(content.LinkOf(sender), ToastChat.Of(sender, content.Launch), BrowserToast.Read(content.Launch)?.Profile ?? "", content.IsWaiting, face, content.Face.Length > 0 && face is null, isMuted ? BannerState.Off : BannerState.On);
     }
 
     /// <param name="sender">Имя отправителя: у программ оно то же, что называет слушатель, а у сайтов Edge своё.</param>

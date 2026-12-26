@@ -2,9 +2,9 @@ using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Island.Core;
+using Island.Interop;
 using Windows.Win32;
 using Windows.Win32.Foundation;
-using Windows.Win32.System.Threading;
 using Windows.Win32.UI.Accessibility;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 
@@ -86,17 +86,8 @@ sealed unsafe class DragWatcher : IDisposable
 
     static DragSource SourceOf(HWND window)
     {
-        uint id;
-        PInvoke.GetWindowThreadProcessId(window, &id);
-        var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, id);
-        if (process.IsNull) return DragSource.Other;
-        const int length = 1024;
-        char* path = stackalloc char[length];
-        uint size = length;
-        bool isKnown = PInvoke.QueryFullProcessImageName(process, PROCESS_NAME_FORMAT.PROCESS_NAME_WIN32, path, &size);
-        PInvoke.CloseHandle(process);
-        if (!isKnown) return DragSource.Other;
-        string name = Path.GetFileNameWithoutExtension(new string(path, 0, (int)size));
+        if (WindowOwner.PathOf(window) is not { } path) return DragSource.Other;
+        string name = Path.GetFileNameWithoutExtension(path);
         return name.Equals("explorer", StringComparison.OrdinalIgnoreCase) ? DragSource.Explorer
             : s_browsers.Contains(name, StringComparer.OrdinalIgnoreCase) ? DragSource.Browser : DragSource.Other;
     }

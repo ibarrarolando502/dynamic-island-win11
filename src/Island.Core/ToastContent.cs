@@ -7,19 +7,27 @@ namespace Island.Core;
 /// <param name="IsRound">Картинку просят обрезать по кругу.</param>
 /// <param name="Source">Приписка под текстом: туда ставят адрес сайта все браузеры, кроме Edge.</param>
 /// <param name="IsWaiting">Уведомление висит, пока на него не ответят: звонок, будильник, напоминание.</param>
-public sealed record ToastContent(string Face, bool IsRound, string Source, bool IsWaiting)
+/// <param name="Launch">Строка, которую Windows отдаст программе, если по уведомлению щёлкнуть.</param>
+/// <param name="IsLink">Эта строка — адрес, и открывает его сама Windows.</param>
+public sealed record ToastContent(string Face, bool IsRound, string Source, bool IsWaiting, string Launch = "", bool IsLink = false)
 {
     /// <summary>Под этим именем пишет Edge, за какой бы сайт он ни писал.</summary>
     public const string Edge = "Microsoft.MicrosoftEdge.";
 
-    static readonly string[] s_browsers = [Edge, "MSEdge", "Chrome", "Chromium", "Brave", "Vivaldi", "Opera", "Yandex"];
+    /// <summary>Как браузеры называются для Windows и каким файлом запускаются. У Chromium файл зовётся как у Chrome, и по одному имени запустился бы Chrome.</summary>
+    static readonly (string App, string File)[] s_browsers = [(Edge, "msedge.exe"), ("MSEdge", "msedge.exe"), ("Chrome", "chrome.exe"), ("Chromium", ""), ("Brave", "brave.exe"), ("Vivaldi", "vivaldi.exe"), ("Opera", "opera.exe"), ("Yandex", "browser.exe")];
 
-    public static bool IsBrowser(string app) => s_browsers.Any(browser => app.StartsWith(browser, StringComparison.OrdinalIgnoreCase));
+    public static bool IsBrowser(string app) => Find(app) is not null;
+
+    /// <returns>Имя файла; null, если остров его не знает.</returns>
+    public static string? BrowserOf(string app) => Find(app) is { Length: > 0 } file ? file : null;
+
+    static string? Find(string app) => Array.Find(s_browsers, browser => app.StartsWith(browser.App, StringComparison.OrdinalIgnoreCase)).File;
 
     public static ToastContent Read(string xml)
     {
-        string face = "", caller = "", source = "";
-        bool isRound = false, isWaiting = false, isOld = false, isSource = false;
+        string face = "", caller = "", source = "", launch = "";
+        bool isRound = false, isWaiting = false, isOld = false, isSource = false, isLink = false;
         try
         {
             using var reader = XmlReader.Create(new StringReader(xml), new() { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
@@ -30,7 +38,10 @@ public sealed record ToastContent(string Face, bool IsRound, string Source, bool
                 if (reader.NodeType != XmlNodeType.Element) continue;
                 switch (reader.LocalName)
                 {
-                    case "toast" when reader.Depth == 0: isWaiting = Has("scenario", "incomingCall") || Has("scenario", "alarm") || Has("scenario", "reminder"); break;
+                    case "toast" when reader.Depth == 0:
+                        isWaiting = Has("scenario", "incomingCall") || Has("scenario", "alarm") || Has("scenario", "reminder");
+                        (launch, isLink) = (reader.GetAttribute("launch") ?? "", Has("activationType", "protocol"));
+                        break;
                     // В разметке времён Windows 8 места у картинки нет: она одна и стоит слева, как значок.
                     case "binding": isOld = reader.GetAttribute("template")?.StartsWith("ToastImageAndText", StringComparison.OrdinalIgnoreCase) == true; break;
                     case "text": isSource = !reader.IsEmptyElement && Has("placement", "attribution"); break;
@@ -45,7 +56,7 @@ public sealed record ToastContent(string Face, bool IsRound, string Source, bool
             }
         }
         catch (XmlException) { } // разметку сочиняет чужая программа: что успели узнать, то и пригодится
-        return face.Length > 0 ? new(face, isRound, source, isWaiting) : new(caller, caller.Length > 0, source, isWaiting);
+        return face.Length > 0 ? new(face, isRound, source, isWaiting, launch, isLink) : new(caller, caller.Length > 0, source, isWaiting, launch, isLink);
     }
 
     /// <summary>Файл, на который указывает адрес картинки.</summary>
@@ -70,14 +81,15 @@ public sealed record ToastContent(string Face, bool IsRound, string Source, bool
 
     /// <summary>Сайт, от имени которого пишет браузер.</summary>
     /// <param name="sender">Имя отправителя в базе. Edge заводит каждому сайту свой ящик, и адрес стоит прямо в его имени: «Microsoft.MicrosoftEdge.Stable_8wekyb3d8bbwe!https://web.telegram.org/».</param>
-    /// <param name="source">Приписка под текстом.</param>
     /// <returns>Пусто, если это обычная программа или браузер пишет от себя.</returns>
-    public static string LinkOf(string sender, string source)
+    public string LinkOf(string sender)
     {
         string name = sender[(sender.IndexOf('!') + 1)..];
         if (AsSite(name[(name.LastIndexOf(' ') + 1)..]) is { } own) return own;
-        return IsBrowser(sender) && source.Contains('.') && !source.Contains(' ') && AsSite("https://" + source) is { } site ? site : "";
-
-        static string? AsSite(string text) => Uri.TryCreate(text, UriKind.Absolute, out var link) && (link.Scheme == Uri.UriSchemeHttps || link.Scheme == Uri.UriSchemeHttp) && link.UserInfo.Length == 0 ? link.AbsoluteUri : null;
+        if (BrowserToast.Read(Launch) is { } click) return click.Site;
+        return IsBrowser(sender) && Source.Contains('.') && !Source.Contains(' ') && AsSite("https://" + Source) is { } site ? site : "";
     }
+
+    /// <returns>Адрес в обычной записи; null, если это не сайт.</returns>
+    internal static string? AsSite(string text) => Uri.TryCreate(text, UriKind.Absolute, out var link) && (link.Scheme == Uri.UriSchemeHttps || link.Scheme == Uri.UriSchemeHttp) && link.UserInfo.Length == 0 ? link.AbsoluteUri : null;
 }

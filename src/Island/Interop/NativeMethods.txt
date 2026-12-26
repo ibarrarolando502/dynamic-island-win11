@@ -318,6 +318,18 @@ IUIAutomation
 IUIAutomationInvokePattern
 UIA_PATTERN_ID
 
+// Щелчок по уведомлению: вкладки браузера и приёмники программ
+AccessibleObjectFromWindow
+AccessibleChildren
+IAccessible
+IsHungAppWindow
+AttachThreadInput
+CoAllowSetForegroundWindow
+INotificationActivationCallback
+GetPackagesByPackageFamily
+GetPackagePathByFullName
+UNICODE_STRING
+
 // Установка и ярлыки
 ShellLink
 IShellLinkW

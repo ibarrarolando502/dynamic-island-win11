@@ -17,7 +17,8 @@ public sealed class NotificationHistory
     static readonly TimeSpan Echo = TimeSpan.FromMinutes(1);
     /// <summary>Столько времени одинаковый отправитель — почти наверняка один и тот же чат.</summary>
     static readonly TimeSpan Burst = TimeSpan.FromMinutes(10);
-    const int Format = 2, MaxText = 2000;
+    /// <summary>В прежнем, втором виде файла не было чатов и профилей браузера.</summary>
+    const int Format = 3, OldFormat = 2, MaxText = 2000;
 
     List<AppNotification> _items = [];
 
@@ -36,7 +37,7 @@ public sealed class NotificationHistory
     public static bool IsSameChat(AppNotification a, AppNotification b) =>
         a.Title.Length > 0 && a.Title == b.Title && a.AppId == b.AppId && (a.Link == b.Link || a.Link.Length == 0 || b.Link.Length == 0);
 
-    /// <summary>Добавляет новые сообщения, а у известных обновляет то, что узналось позже: сайт и фотографию.</summary>
+    /// <summary>Добавляет новые сообщения, а у известных обновляет то, что узналось позже: сайт, чат и фотографию.</summary>
     /// <returns>true, если что-нибудь изменилось.</returns>
     public bool Merge(IEnumerable<AppNotification> fresh, DateTime now)
     {
@@ -47,7 +48,7 @@ public sealed class NotificationHistory
             int at = _items.FindIndex(known => IsSame(known, item) && known.Text == item.Text);
             if (at < 0) at = _items.FindIndex(known => IsSame(known, item)); // текст программа могла поправить
             if (at < 0) _items.Add(item);
-            else _items[at] = item with { Link = item.Link.Length > 0 ? item.Link : _items[at].Link, Face = item.Face ?? _items[at].Face }; // узнанное однажды не забывается: после перезапуска спросить уже не у кого
+            else _items[at] = item with { Link = item.Link.Length > 0 ? item.Link : _items[at].Link, Face = item.Face ?? _items[at].Face, Chat = item.Chat.Length > 0 ? item.Chat : _items[at].Chat, Profile = item.Profile.Length > 0 ? item.Profile : _items[at].Profile }; // узнанное однажды не забывается: после перезапуска спросить уже не у кого
         }
         var kept = new List<AppNotification>();
         foreach (var item in _items.Where(item => now - item.Time <= Age).OrderByDescending(item => item.Time))
@@ -67,13 +68,13 @@ public sealed class NotificationHistory
         return told.FirstOrDefault(known => IsSame(known, item)) ?? told.FirstOrDefault(known => IsSameChat(known, item) && (known.Time - item.Time).Duration() < Burst);
     }
 
-    /// <summary>О сообщении узнали всё, что можно. До этого лицо и сайт могли быть догадкой, и она забывается.</summary>
+    /// <summary>О сообщении узнали всё, что можно. До этого лицо, сайт и чат могли быть догадкой, и она забывается.</summary>
     /// <returns>true, если что-нибудь изменилось.</returns>
     public bool Settle(AppNotification item)
     {
         int at = _items.FindIndex(known => IsSame(known, item));
-        if (at < 0 || _items[at].Link == item.Link && _items[at].Face == item.Face) return false;
-        _items[at] = _items[at] with { Link = item.Link, Face = item.Face };
+        if (at < 0 || _items[at].Link == item.Link && _items[at].Face == item.Face && _items[at].Chat == item.Chat && _items[at].Profile == item.Profile) return false;
+        _items[at] = _items[at] with { Link = item.Link, Face = item.Face, Chat = item.Chat, Profile = item.Profile };
         return true;
     }
 
@@ -113,7 +114,7 @@ public sealed class NotificationHistory
             foreach (var item in _items)
             {
                 writer.Write(item.Time.Ticks);
-                foreach (string text in (ReadOnlySpan<string>)[item.App, item.Title, item.Text, item.AppId, item.Link]) writer.Write(text.Length > MaxText ? text[..MaxText] : text);
+                foreach (string text in (ReadOnlySpan<string>)[item.App, item.Title, item.Text, item.AppId, item.Link, item.Chat, item.Profile]) writer.Write(text.Length > MaxText ? text[..MaxText] : text);
                 writer.Write(item.Face is { } its ? Array.FindIndex(faces, known => ReferenceEquals(known, its)) : -1);
             }
         }
@@ -127,7 +128,8 @@ public sealed class NotificationHistory
         try
         {
             using var reader = new BinaryReader(new MemoryStream(data), Encoding.UTF8);
-            if (reader.ReadInt32() != Format) return null;
+            int format = reader.ReadInt32();
+            if (format is not (Format or OldFormat)) return null;
             var faces = new Picture[Count(MaxFaces)];
             for (int i = 0; i < faces.Length; i++)
             {
@@ -140,9 +142,9 @@ public sealed class NotificationHistory
             for (int left = Count(Capacity); left > 0; left--)
             {
                 var time = new DateTime(reader.ReadInt64(), DateTimeKind.Utc);
-                string app = reader.ReadString(), title = reader.ReadString(), text = reader.ReadString(), appId = reader.ReadString(), link = reader.ReadString();
+                string app = reader.ReadString(), title = reader.ReadString(), text = reader.ReadString(), appId = reader.ReadString(), link = reader.ReadString(), chat = format == OldFormat ? "" : reader.ReadString(), profile = format == OldFormat ? "" : reader.ReadString();
                 int face = reader.ReadInt32();
-                history._items.Add(new(0, app, title, text, time, null, appId, link, face < 0 ? null : faces[face])); // номер ноль: в центре уведомлений его, возможно, уже нет
+                history._items.Add(new(0, app, title, text, time, null, appId, link, face < 0 ? null : faces[face], Chat: chat, Profile: profile)); // номер ноль: в центре уведомлений его, возможно, уже нет
             }
             return history;
 

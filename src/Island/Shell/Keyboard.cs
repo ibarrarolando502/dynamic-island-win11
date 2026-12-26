@@ -10,6 +10,8 @@ static unsafe class Keyboard
 {
     /// <summary>Держат ли клавишу. Отвечает о том мгновении, к которому относится разбираемое сообщение.</summary>
     public static bool IsDown(VIRTUAL_KEY key) => PInvoke.GetKeyState((int)key) < 0;
+    /// <summary>Держат ли её прямо сейчас, какому бы окну она ни доставалась.</summary>
+    public static bool IsHeld(VIRTUAL_KEY key) => PInvoke.GetAsyncKeyState((int)key) < 0;
 
     /// <summary>Держали ли Ctrl и Shift, когда нажали кнопку мыши. Спрашивать об этом позже нельзя: у острова нет фокуса, и о клавишах он сам не узнаёт.</summary>
     public static bool HadControl { get; private set; }

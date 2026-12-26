@@ -87,6 +87,9 @@ static class Log
     /// <summary>Ошибка Windows одной строкой: вид, код и пояснение самой системы.</summary>
     public static string Describe(Exception error) => $"{error.GetType().Name} {error.HResult:x8} {error.Message.ReplaceLineEndings(" ")}";
 
+    /// <summary>Ошибка чужой программы. Пояснение сочиняет она сама, и попасть туда может что угодно, даже имя собеседника, поэтому здесь его нет.</summary>
+    public static string Code(Exception error) => $"{error.GetType().Name} {error.HResult:x8}";
+
     /// <summary>Путь без названия файла: только папка и вид.</summary>
     public static string Hide(string path) => Path.GetDirectoryName(path) is { Length: > 0 } folder ? $@"{folder}\*{Path.GetExtension(path)}" : Path.GetExtension(path);
 

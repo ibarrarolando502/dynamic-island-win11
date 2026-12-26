@@ -150,7 +150,9 @@ public enum NotificationAccess
 /// <param name="IsWaiting">Висит, пока на него не ответят: звонок, будильник, напоминание.</param>
 /// <param name="Banner">Показывает ли Windows окошки этого отправителя.</param>
 /// <param name="IsReady">Картинки уже нашли или убедились, что их нет: показывать можно сразу.</param>
-public sealed record AppNotification(uint Id, string App, string Title, string Text, DateTime Time, Picture? Icon, string AppId = "", string Link = "", Picture? Face = null, bool IsWaiting = false, BannerState Banner = BannerState.On, bool IsReady = true)
+/// <param name="Chat">Разговор, о котором оно: адрес чата или хотя бы имя, по которому узнаётся другое уведомление о том же, см. <see cref="ToastChat"/>.</param>
+/// <param name="Profile">Профиль браузера, который его прислал; пусто, если это не браузер.</param>
+public sealed record AppNotification(uint Id, string App, string Title, string Text, DateTime Time, Picture? Icon, string AppId = "", string Link = "", Picture? Face = null, bool IsWaiting = false, BannerState Banner = BannerState.On, bool IsReady = true, string Chat = "", string Profile = "")
 {
     /// <summary>Что нарисовать: лицо отправителя, а в его углу значок того, откуда он пишет. Лица нет — один значок.</summary>
     public (Picture? Main, Picture? Badge) Pictures => Face is null || Icon is not null && Icon.LooksLike(Face) ? (Icon, null) : (Face, Icon);

@@ -3,8 +3,10 @@ using System.Diagnostics;
 using Island.Core;
 using Island.Interop;
 using Island.Settings;
+using Island.Shell;
 using Microsoft.Win32;
 using Windows.Win32;
+using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.UI.Notifications;
 using Windows.UI.Notifications.Management;
 
@@ -27,6 +29,10 @@ internal sealed class NotificationService : INotificationService, IDisposable
     /// <summary>Пока на уведомление смотрят, программа может его заменить; что было раньше, к делу не относится.</summary>
     static readonly TimeSpan ReplaceTime = TimeSpan.FromMinutes(1);
     static readonly TimeSpan JustNow = TimeSpan.FromSeconds(10);
+    /// <summary>Дольше семи секунд клавишу держат разве что по ошибке.</summary>
+    const int MaxKeyChecks = 450;
+    /// <summary>По стольким последним собеседникам узнают вкладку, которая названа именем чата.</summary>
+    const int MaxTalks = 20;
     /// <summary>О том, что пришло раньше, говорить уже поздно: сигнала Windows не подала, и нашлось оно лишь сейчас.</summary>
     static readonly TimeSpan Late = TimeSpan.FromMinutes(1);
     /// <summary>Сообщения часто идут одно за другим, и писать историю на диск после каждого незачем.</summary>
@@ -232,7 +238,8 @@ internal sealed class NotificationService : INotificationService, IDisposable
         return File.Exists(file) ? file : InStartMenu(app);
     }
 
-    static string InStartMenu(string app) => app.StartsWith(ToastContent.Edge) ? EdgeItem : AppsFolder + app;
+    /// <summary>Сама программа, какой её открывает меню «Пуск».</summary>
+    public static string InStartMenu(string app) => app.StartsWith(ToastContent.Edge) ? EdgeItem : AppsFolder + app;
 
     // ---- Поток интерфейса: состояние ----
 
@@ -270,10 +277,12 @@ internal sealed class NotificationService : INotificationService, IDisposable
     {
         bool isAnswered = _details.TryGetValue(entry.Id, out var its);
         its ??= ToastDetails.Unknown;
-        entry = entry with { Link = its.Link, Face = its.Face, IsWaiting = its.IsWaiting, Banner = its.Banner != BannerState.Unknown ? its.Banner : isAnswered && entry.Banner == BannerState.Unknown ? BannerState.On : entry.Banner };
+        entry = entry with { Link = its.Link, Chat = its.Chat, Profile = its.Profile, Face = its.Face, IsWaiting = its.IsWaiting, Banner = its.Banner != BannerState.Unknown ? its.Banner : isAnswered && entry.Banner == BannerState.Unknown ? BannerState.On : entry.Banner };
         // Тот же человек только что писал: ждать ответа незачем. А если спрашивать уже не о чем, то и выручить может только прежнее.
         var known = its.IsLost ? _history?.Recall(entry) : null;
         if (known is not null) entry = entry with { Link = its.Link.Length > 0 ? its.Link : known.Link, Face = known.Face };
+        // Фотографию можно и угадать, а чат нет: тёзки бывают, и ответ ушёл бы не тому.
+        if (known is not null && its.Chat.Length == 0 && NotificationHistory.IsSame(known, entry)) entry = entry with { Chat = known.Chat, Profile = known.Profile };
         return entry with { IsReady = (isAnswered || known is not null) && _icons.ContainsKey(IconOf(entry)) };
     }
 
@@ -370,26 +379,38 @@ internal sealed class NotificationService : INotificationService, IDisposable
 
     public async void Open(AppNotification notification)
     {
-        var entries = _entries ?? [];
-        var its = Array.Find(entries, entry => NotificationHistory.IsSame(entry, notification));
-        // Только что пришедшее программа могла заменить, и тогда открывается новое. У давно прочитанного под тем же заголовком бывает уже совсем другое.
-        if (its is null && DateTime.UtcNow - notification.Time < ReplaceTime)
-            its = Array.Find(entries, entry => entry.AppId == notification.AppId && entry.Title == notification.Title && Complete(entry).Link == notification.Link);
-        PInvoke.AllowSetForegroundWindow(uint.MaxValue); // щёлкнули по острову, а на передний план выйдет другая программа
-        // Окошко узнают по заголовку, а он бывает одинаковым: нажимать можно, только если новее с таким же нет.
-        bool isNewest = its is not null && Array.Find(entries, entry => entry.Title == its.Title)?.Id == its.Id;
-        if (isNewest && await Task.Run(() => ToastPress.Press(its!.Title)))
+        // Строку в истории выбирают и клавишей. Пока её держат, она повторяется, и повторы достались бы окну, которое выйдет вперёд, а в нём, может быть, недописанное сообщение.
+        // К тому же вперёд Windows пускает лишь до следующего нажатия.
+        for (int i = 0; Keyboard.IsHeld(VIRTUAL_KEY.VK_RETURN) || Keyboard.IsHeld(VIRTUAL_KEY.VK_SPACE); i++)
         {
-            Read(); // из центра уведомлений Windows убирает его сама
+            if (i > MaxKeyChecks) return;
+            await Task.Delay(15);
+        }
+        var entries = (_entries ?? []).Select(Complete).ToArray();
+        // Кто его прислал, могли узнать уже после того, как оно вышло на капсулу.
+        if (_history?.Items.FirstOrDefault(known => NotificationHistory.IsSame(known, notification)) is { } its) notification = Join(notification, its);
+        // Новое сообщение часто занимает место прежнего. Щелчок по нему ведёт в тот же чат, а по самому прежнему щёлкать уже не по чему. Под другим заголовком это уже другая тема той же группы.
+        var present = Array.Find(entries, entry => NotificationHistory.IsSame(entry, notification)) ?? Array.Find(entries, entry => notification.Chat.Length > 0 && entry.AppId == notification.AppId && entry.Chat == notification.Chat && entry.Title == notification.Title);
+        // Если чат не назван, то только что пришедшее могло смениться другим под тем же заголовком. У давно прочитанного под ним бывает уже совсем другое.
+        if (present is null && !ToastChat.IsAddress(notification.Chat) && DateTime.UtcNow - notification.Time < ReplaceTime) present = Array.Find(entries, entry => NotificationHistory.IsSameChat(entry, notification));
+        // Окошко узнают по заголовку, а он бывает одинаковым: нажимать можно, только если новее с таким же нет.
+        bool isNewest = present is not null && Array.Find(entries, entry => entry.Title == present.Title)?.Id == present.Id;
+        PInvoke.AllowSetForegroundWindow(uint.MaxValue); // щёлкнули по острову, а на передний план выйдет другая программа
+        var order = present is null ? notification : Join(present, notification);
+        string[] talks = [.. (_history?.Items ?? []).Where(known => order.Link.Length > 0 && known.Link == order.Link).Select(known => known.Title).Prepend(order.Title).Where(title => title.Length > 0).Distinct().Take(MaxTalks)];
+        var result = await Task.Run(() => ToastClick.Repeat(order, present?.Id ?? 0, isNewest, talks));
+        Log.Write("щелчок", $"№{notification.Id} от {notification.AppId}, в центре уведомлений {(present is null ? "нет" : "есть")}: {result}");
+        if (result == ClickResult.Opened && present is not null)
+        {
+            Run(listener => listener.RemoveNotification(present.Id));
             return;
         }
-        // Окошка уже нет, и о чём было уведомление, программа не узнает: остаётся открыть сайт или её саму.
-        Run(listener =>
-        {
-            bool isOpen = notification.Link.Length > 0 && LaunchSite(notification) || Launch(InStartMenu(notification.AppId));
-            if (!isOpen) Launch("ms-actioncenter:"); // программы нет в меню «Пуск», но в центре уведомлений Windows это уведомление откроется как обычно
-            else if (its is not null) listener.RemoveNotification(its.Id);
-        });
+        // Программы нет в меню «Пуск», но в центре уведомлений Windows это уведомление откроется как обычно.
+        if (result == ClickResult.Nothing) await Task.Run(() => Launch("ms-actioncenter:"));
+        if (result == ClickResult.Failed) await Task.Run(() => Launch(InStartMenu(order.AppId)));
+        Read(); // нажатое окошко Windows убирает из центра уведомлений сама
+
+        static AppNotification Join(AppNotification its, AppNotification other) => its with { Link = its.Link.Length > 0 ? its.Link : other.Link, Chat = its.Chat.Length > 0 ? its.Chat : other.Chat, Profile = its.Profile.Length > 0 ? its.Profile : other.Profile };
     }
 
     /// <summary>Вместе с повторами: в списке они стоят одной строкой, и убранная строка не должна тут же вернуться.</summary>
@@ -421,22 +442,9 @@ internal sealed class NotificationService : INotificationService, IDisposable
         Read();
     }
 
-    /// <summary>Сайт открывается в том браузере, который о нём написал: там в него уже вошли.</summary>
-    static bool LaunchSite(AppNotification notification) => notification.AppId switch
+    static void Launch(string target)
     {
-        var app when app.StartsWith(ToastContent.Edge) || app.StartsWith("MSEdge") => Launch("msedge.exe", notification.Link),
-        var app when app.StartsWith("Chrome") => Launch("chrome.exe", notification.Link),
-        _ => Launch(notification.Link),
-    };
-
-    /// <returns>false, если открывать нечего.</returns>
-    static bool Launch(string target, string arguments = "")
-    {
-        try
-        {
-            Process.Start(new ProcessStartInfo(target, arguments) { UseShellExecute = true })?.Dispose();
-            return true;
-        }
-        catch (Win32Exception) { return false; } // у программы нет ярлыка в меню «Пуск», или её успели удалить
+        try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }
+        catch (Win32Exception) { } // открывать нечего или запрещено политикой
     }
 }

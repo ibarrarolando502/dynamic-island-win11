@@ -9,11 +9,11 @@ public class ToastContentTests
     public void Finds_the_face_where_messengers_put_it()
     {
         // Telegram Web в Edge: фотография 160×160, обрезать не просит, файл живёт двенадцать секунд.
-        Assert.Equal(new(@"C:\Users\я\AppData\Local\Microsoft\Edge\User Data\Notification Resources\56dc7794.tmp", false, "", false), ToastContent.Read("""
+        Assert.Equal(new(@"C:\Users\я\AppData\Local\Microsoft\Edge\User Data\Notification Resources\56dc7794.tmp", false, "", false, "0|1|p"), ToastContent.Read("""
             <toast launch="0|1|p" displayTimestamp="2026-12-25T22:05:32Z"><visual><binding template="ToastGeneric"><text>бро</text><text>231</text><image placement="appLogoOverride" src="C:\Users\я\AppData\Local\Microsoft\Edge\User Data\Notification Resources\56dc7794.tmp" hint-crop="none"/></binding></visual><actions><action content="Настройки" placement="contextMenu" activationType="foreground" arguments="2|1|p"/></actions></toast>
             """));
         // Discord: своя папка, 128×128 с уже прозрачными углами.
-        Assert.Equal(new(@"C:\Users\я\AppData\Local\Discord\phoenix\notification-icons\9942a354.png", true, "", false), ToastContent.Read("""
+        Assert.Equal(new(@"C:\Users\я\AppData\Local\Discord\phoenix\notification-icons\9942a354.png", true, "", false, "a"), ToastContent.Read("""
             <toast launch="a"><header id="channel:1" title="общий" arguments="b"/><visual><binding template="ToastGeneric"><text>бро</text><text>231</text><image placement="appLogoOverride" hint-crop="circle" src="C:\Users\я\AppData\Local\Discord\phoenix\notification-icons\9942a354.png"/></binding></visual><actions><input id="reply" type="text" placeHolderContent="Ответить"/></actions></toast>
             """));
         // Telegram Desktop и WhatsApp: по их исходникам и описаниям.
@@ -85,5 +85,5 @@ public class ToastContentTests
     [InlineData("Новости", "bbc.com", "")] // это не браузер, и открывать нужно его самого
     [InlineData("Telegram.TelegramDesktop", "", "")]
     [InlineData("a!javascript:alert(1)", "", "")]
-    public void Knows_the_site(string sender, string source, string link) => Assert.Equal(link, ToastContent.LinkOf(sender, source));
+    public void Knows_the_site(string sender, string source, string link) => Assert.Equal(link, new ToastContent("", false, source, false).LinkOf(sender));
 }

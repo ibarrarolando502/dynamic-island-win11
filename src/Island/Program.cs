@@ -32,9 +32,9 @@ static class Program
             return;
         }
 
-        if (args is [ToastPress.Argument, var title])
+        if (args is [ToastClick.Argument])
         {
-            ToastPress.Serve(title);
+            ToastClick.Serve();
             return;
         }
 

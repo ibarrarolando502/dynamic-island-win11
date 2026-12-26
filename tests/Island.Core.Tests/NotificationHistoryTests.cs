@@ -36,6 +36,38 @@ public class NotificationHistoryTests
     }
 
     [Fact]
+    public void Remembers_where_the_click_leads()
+    {
+        const string chat = Telegram + "k/#111";
+        _history.Merge([Item("бро", 1, link: Telegram)], s_now);
+        Assert.True(_history.Merge([Item("бро", 1, link: Telegram) with { Chat = chat, Profile = "Profile 1" }], s_now));
+        Assert.False(_history.Merge([Item("бро", 1, link: Telegram)], s_now)); // мессенджер его уже убрал
+        var again = NotificationHistory.Read(_history.Write())!.Items[0];
+        Assert.Equal((chat, "Profile 1"), (again.Chat, again.Profile));
+        Assert.True(_history.Settle(Item("бро", 1, link: Telegram) with { Chat = "" })); // догадка не подтвердилась
+        Assert.Equal("", _history.Items[0].Chat);
+    }
+
+    [Fact]
+    public void Reads_the_file_of_the_previous_version() // в нём чатов ещё не было
+    {
+        using var memory = new MemoryStream();
+        using (var writer = new BinaryWriter(memory))
+        {
+            writer.Write(2);
+            writer.Write(1);
+            writer.Write(1);
+            writer.Write([(byte)7, 7, 7, 255]);
+            writer.Write(1);
+            writer.Write(s_now.Ticks);
+            foreach (string text in (string[])["Edge", "бро", "привет", "Edge", Telegram]) writer.Write(text);
+            writer.Write(0);
+        }
+        var its = Assert.Single(NotificationHistory.Read(memory.ToArray())!.Items);
+        Assert.Equal(("бро", "привет", Telegram, "", true), (its.Title, its.Text, its.Link, its.Chat, its.Face!.IsSame(Dot(7))));
+    }
+
+    [Fact]
     public void Icons_are_not_kept() // их пятьдесят, а нужны они, только пока историю смотрят
     {
         _history.Merge([Item("бро", 1) with { Icon = new([1, 1, 1, 255], 1) }], s_now);

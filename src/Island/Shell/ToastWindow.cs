@@ -5,7 +5,6 @@ using Island.Interop;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Graphics.Dwm;
-using Windows.Win32.System.Threading;
 using Windows.Win32.UI.Accessibility;
 using Windows.Win32.UI.WindowsAndMessaging;
 
@@ -260,16 +259,7 @@ sealed unsafe class ToastWindow : IDisposable
     {
         RECT place;
         if (!PInvoke.GetWindowRect(window, &place) || MathF.Abs((place.right - place.left) * 96f / PInvoke.GetDpiForWindow(window) - Width) > 4) return false;
-        uint id;
-        PInvoke.GetWindowThreadProcessId(window, &id);
-        var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, id);
-        if (process.IsNull) return false;
-        const int length = 1024;
-        char* path = stackalloc char[length];
-        uint size = length;
-        bool isKnown = PInvoke.QueryFullProcessImageName(process, PROCESS_NAME_FORMAT.PROCESS_NAME_WIN32, path, &size);
-        PInvoke.CloseHandle(process);
-        return isKnown && new ReadOnlySpan<char>(path, (int)size).EndsWith(Host, StringComparison.OrdinalIgnoreCase);
+        return WindowOwner.PathOf(window)?.EndsWith(Host, StringComparison.OrdinalIgnoreCase) == true;
     }
 
     static string Describe(HWND window)
