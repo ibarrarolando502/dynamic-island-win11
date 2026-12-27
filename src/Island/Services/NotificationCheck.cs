@@ -18,8 +18,8 @@ static class NotificationCheck
 {
     /// <summary>От чьего имени оно приходит.</summary>
     public const string App = Program.Name + ".Check";
-    /// <summary>Ответы острова: показал; не показал, потому что его спрятали.</summary>
-    public const int Shown = 1, Hidden = 2;
+    /// <summary>Ответ острова: показал.</summary>
+    public const int Shown = 1;
 
     const string AppKey = @"Software\Classes\AppUserModelId\" + App, Senders = @"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings";
     /// <summary>Столько секунд ждём. Обычно весь путь занимает четверть секунды.</summary>
@@ -77,7 +77,6 @@ static class NotificationCheck
                 if (double.IsNaN(told) && settings.CheckAnswer != 0) told = now;
                 await Task.Delay(40);
             }
-            if (settings.CheckAnswer == Hidden) return L("Остров спрятан. Покажите его: правый щелчок по значку у часов", "The island is hidden. Show it: right-click its icon by the clock");
             var mode = ToastNotificationManager.GetDefault().NotificationMode;
             Log.Write("проверка", $"окошко Windows через {shown:0.00} с, слушатель через {listed:0.00} с, остров через {told:0.00} с, режим {mode}");
             if (!double.IsNaN(told)) return DrawsItself() ? L("Остров работает. В Telegram включите «Использовать уведомления Windows»", "The island works. In Telegram turn on “Use Windows notifications”") : L("Работает. Если мессенджер молчит, включите в нём уведомления Windows", "It works. If a messenger is silent, turn on Windows notifications in it");

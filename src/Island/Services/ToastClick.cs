@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text;
 using Island.Core;
 using Island.Interop;
@@ -8,9 +7,7 @@ using Island.Shell;
 using Microsoft.Win32;
 using Windows.Win32;
 using Windows.Win32.Foundation;
-using Windows.Win32.System.Com;
 using Windows.Win32.System.Diagnostics.Debug;
-using Windows.Win32.UI.Accessibility;
 
 namespace Island.Services;
 
@@ -78,7 +75,7 @@ static class ToastClick
         {
             using var writer = new BinaryWriter(helper.Input!, Encoding.UTF8);
             writer.Write(id);
-            writer.Write(isNewest && notification.Title.Length > 0 && ToastWindow.IsAnyOnScreen);
+            writer.Write(isNewest && (notification.Title.Length > 0 || notification.AppId.Length == 0) && ToastWindow.IsAnyOnScreen);
             writer.Write(notification.Time.Ticks);
             foreach (string text in (ReadOnlySpan<string>)[notification.Title, notification.Text, notification.AppId, notification.Link, notification.Chat, notification.Profile]) writer.Write(text);
             writer.Write(talks.Length);
@@ -128,64 +125,18 @@ static class ToastClick
 
     static ClickResult Open(Order its)
     {
-        if (its.CanPress && Press(its.Title, its.Text))
+        if (its.CanPress && ToastPopup.Press(its.Title, its.Text))
         {
             Log.Write("щелчок", $"нажато окошко Windows");
             return ClickResult.Pressed;
         }
+        if (its.App.Length == 0) return ClickResult.Nothing; // известно только то, что было написано в окошке, а его уже нет
         var (sender, xml) = its.Id != 0 ? ToastBase.Find(its.Id) ?? ("", "") : ("", "");
         var content = xml.Length > 0 ? ToastContent.Read(xml) : null;
         var click = content is null ? null : BrowserToast.Read(content.Launch);
         Log.Write("щелчок", $"{its.App}: в центре уведомлений: {content is not null}, сайт: {its.Link.Length > 0 || click is not null}, чат известен: {ToastChat.IsAddress(its.Chat)}");
         bool isOpen = its.Link.Length > 0 || click is not null ? OpenSite(its, sender, content?.Launch ?? "", click) : OpenProgram(its, sender, content);
         return isOpen ? ClickResult.Opened : ClickResult.Nothing;
-    }
-
-    // ---- Окошко Windows ----
-
-    /// <param name="text">Само сообщение; null — годится любое с таким заголовком.</param>
-    static unsafe bool Press(string title, string? text)
-    {
-        if (ToastWindow.Find() is not { IsNull: false } window) return false;
-        PInvoke.CoCreateInstance(typeof(CUIAutomation).GUID, null, CLSCTX.CLSCTX_INPROC_SERVER, out IUIAutomation* automation).ThrowOnFailure();
-        IUIAutomationElement* view = null;
-        var parts = new Dictionary<string, string>(); // что в нём написано
-        try
-        {
-            var all = automation->ElementFromHandle(window)->FindAll(TreeScope.TreeScope_Descendants, automation->CreateTrueCondition());
-            // Окошек бывает несколько, одно под другим. Идут они по порядку: само уведомление, а за ним его части.
-            for (int i = 0; i <= all->Length; i++)
-            {
-                var element = i < all->Length ? all->GetElement(i) : null;
-                string id = element is null ? "" : Text(element->CurrentAutomationId);
-                if (element is not null && !id.EndsWith("ToastView"))
-                {
-                    parts[id] = NotificationService.OneLine(Text(element->CurrentName));
-                    continue;
-                }
-                if (view is not null && IsIt())
-                {
-                    var pattern = view->GetCurrentPattern(UIA_PATTERN_ID.UIA_InvokePatternId);
-                    if (pattern is null) return false;
-                    pattern->QueryInterface(out IUIAutomationInvokePattern* button).ThrowOnFailure();
-                    button->Invoke();
-                    return true;
-                }
-                view = element;
-                parts.Clear();
-            }
-        }
-        catch (Exception e) when (e is COMException or InvalidCastException or InvalidOperationException or TimeoutException) { } // окошко как раз исчезло
-        return false;
-
-        bool IsIt() => parts.GetValueOrDefault("Title") == title && (text is null || parts.GetValueOrDefault("MessageText", "") == text);
-    }
-
-    static unsafe string Text(BSTR text)
-    {
-        string its = text.ToString() ?? "";
-        Marshal.FreeBSTR((nint)text.Value);
-        return its;
     }
 
     // ---- Сайты ----
@@ -389,7 +340,7 @@ static class ToastClick
         // На экране ещё прошлое сообщение под тем же заголовком. Самого щелчка программе не передать, а окошко откроет хотя бы тот же разговор.
         bool PressSimilar()
         {
-            bool isPressed = its.CanPress && Press(its.Title, null);
+            bool isPressed = its.CanPress && ToastPopup.Press(its.Title, null);
             if (isPressed) Log.Write("щелчок", $"нажато окошко Windows с прошлым сообщением");
             return isPressed;
         }
@@ -437,6 +388,7 @@ static class ToastClick
     /// <returns>false, если открывать нечего.</returns>
     public static bool OpenPlainly(AppNotification its)
     {
+        if (its.AppId.Length == 0) return false; // чьё оно, неизвестно
         string address = ToastChat.IsAddress(its.Chat) ? its.Chat : its.Link, app = NotificationService.InStartMenu(its.AppId);
         if (its.Link.Length == 0) return address.Length > 0 && IsOwn(address, its.AppId) && Follow(address) || Launch(app);
         // Сайт, установленный как программа, открывать нужно ею же: в обычном браузере на него могли и не входить.

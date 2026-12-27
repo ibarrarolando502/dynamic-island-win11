@@ -24,7 +24,7 @@ Ctrl+Alt+T   timer
 Ctrl+Alt+F   files
 Ctrl+Alt+U   notifications and their history
 Ctrl+Alt+L   favorite tracks
-Ctrl+Alt+H   hide or show the island
+Ctrl+Alt+H   hide or show the island; it still comes out briefly with a notification
 
 The same shortcut closes the card. All keys can be changed in the settings: click the island icon by the clock.
 

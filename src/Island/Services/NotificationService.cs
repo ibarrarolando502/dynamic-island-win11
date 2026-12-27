@@ -53,6 +53,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
     AppNotification[]? _entries; // как их отдал слушатель, новые сначала; null, пока список ни разу не прочитан
     NotificationHistory? _history; // null, пока не прочитана с диска и если её не ведут
     bool _isConnected, _isReading, _isStale, _isLooking, _isShown, _isDirty, _isSaving;
+    uint _lastRead = uint.MaxValue; // Windows считает свои от нуля вверх, а прочитанным в окошках остров даёт номера с другого конца
     Task _writing = Task.CompletedTask; // файл один, и пишут в него по очереди: старая запись не должна лечь поверх новой
 
     public NotificationAccess Access { get; private set; } = NotificationAccess.NeedsSetup;
@@ -102,9 +103,12 @@ internal sealed class NotificationService : INotificationService, IDisposable
     void Connect()
     {
         _isConnected = true;
-        NotificationSignal.Start(() => _ui.Post(static self => ((NotificationService)self!).Read(), this));
+        NotificationSignal.Raised += OnSignal;
+        NotificationSignal.Start();
         Read();
     }
+
+    void OnSignal() => _ui.Post(static self => ((NotificationService)self!).Read(), this);
 
     public void Disconnect()
     {
@@ -122,6 +126,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
     void Stop()
     {
         _isConnected = false;
+        NotificationSignal.Raised -= OnSignal;
         NotificationSignal.Stop();
     }
 
@@ -140,6 +145,22 @@ internal sealed class NotificationService : INotificationService, IDisposable
     public void Check()
     {
         if (_isConnected) Read();
+    }
+
+    public async Task<AppNotification[]> ReadToasts()
+    {
+        var found = await Task.Run(ToastPopup.Read);
+        var now = DateTime.UtcNow;
+        AppNotification[] all = [.. found.Select(its => Items.Concat(History).FirstOrDefault(item => item.AppId.Length > 0 && item.Says(its.Title, its.Text)) ?? new AppNotification(--_lastRead, its.Sender, its.Title, its.Text, now, null))];
+        Log.Write("слушатель", $"окошек на экране прочитано {all.Length}, из них известны {all.Count(item => item.AppId.Length > 0)}");
+        return all;
+    }
+
+    public void Keep(AppNotification notification)
+    {
+        if (_history?.Merge([notification], DateTime.UtcNow) != true) return;
+        SaveLater();
+        Publish(Access);
     }
 
     // async void: ошибка в самом приложении должна быть видна, а не остаться в забытой задаче.
@@ -333,7 +354,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
         var all = (_entries ?? []).Where(entry => !ToastContent.IsBrowser(entry.AppId) || _details.ContainsKey(entry.Id)).Select(Complete); // от какого сайта, нужно узнать сначала
         if (late is not null) all = all.Append(Complete(late));
         if (_isShown) all = all.Concat(_history?.Items ?? []);
-        string[] names = [.. all.Select(IconOf).Distinct().Except(_asked)];
+        string[] names = [.. all.Select(IconOf).Where(name => name.Length > 0).Distinct().Except(_asked)]; // у прочитанного в окошке программы нет
         if (names.Length == 0) return;
         _asked.UnionWith(names);
 
@@ -387,6 +408,8 @@ internal sealed class NotificationService : INotificationService, IDisposable
             await Task.Delay(15);
         }
         var entries = (_entries ?? []).Select(Complete).ToArray();
+        // Остров прочёл его в самом окошке, а слушатель сказал о нём позже: тогда известно и куда вести.
+        if (notification.AppId.Length == 0 && Array.Find([.. entries, .. _history?.Items ?? []], entry => entry.AppId.Length > 0 && entry.Says(notification.Title, notification.Text) && (entry.Time - notification.Time).Duration() < ReplaceTime) is { } late) notification = late;
         // Кто его прислал, могли узнать уже после того, как оно вышло на капсулу.
         if (_history?.Items.FirstOrDefault(known => NotificationHistory.IsSame(known, notification)) is { } its) notification = Join(notification, its);
         bool isRecent = DateTime.UtcNow - notification.Time < ReplaceTime;
@@ -397,10 +420,11 @@ internal sealed class NotificationService : INotificationService, IDisposable
         // Окошко узнают по заголовку, а он бывает одинаковым: нажимать можно, только если новее с таким же нет, а прежние, которые ещё могут стоять на экране, о том же чате.
         bool isNewest = present is not null && Array.Find(entries, entry => entry.Title == present.Title)?.Id == present.Id
             && !Array.Exists(entries, entry => entry.Title == present.Title && (entry.IsWaiting || DateTime.UtcNow - entry.Time < ReplaceTime) && (entry.AppId != present.AppId || !ToastChat.MayBeSame(entry.Chat, present.Chat)));
+        bool isRead = notification.AppId.Length == 0; // его прочли в самом окошке, и открыть его может только оно же
         PInvoke.AllowSetForegroundWindow(uint.MaxValue); // щёлкнули по острову, а на передний план выйдет другая программа
         var order = present is null ? notification : Join(present, notification);
         string[] talks = [.. (_history?.Items ?? []).Where(known => order.Link.Length > 0 && known.Link == order.Link).Select(known => known.Title).Prepend(order.Title).Where(title => title.Length > 0).Distinct().Take(MaxTalks)];
-        var result = await Task.Run(() => ToastClick.Repeat(order, present?.Id ?? 0, isNewest, talks));
+        var result = await Task.Run(() => ToastClick.Repeat(order, present?.Id ?? 0, isNewest || isRead, talks));
         Log.Write("щелчок", $"№{notification.Id} от {notification.AppId}, в центре уведомлений {(present is null ? "нет" : "есть")}: {result}");
         if (result == ClickResult.Opened && present is not null)
         {

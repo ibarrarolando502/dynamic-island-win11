@@ -41,6 +41,12 @@ static class Program
             return;
         }
 
+        if (args is [ToastPopup.Argument])
+        {
+            ToastPopup.Serve();
+            return;
+        }
+
         if (args is [Setup.Updates.Argument, .. var asked])
         {
             Setup.Updates.Serve(isAsked: asked.Length > 0);
@@ -107,6 +113,6 @@ static class Program
 
         if (!s_isIsland) return;
         LevelWindow.Restore(); // иначе громкость не показывал бы уже никто
-        Task.Run(ToastWindow.Restore).Wait(500); // а уведомления — Windows; но процесс с их окном она могла и усыпить
+        Task.Run(ToastWindow.Restore).Wait(500); // а уведомления — Windows
     }
 }

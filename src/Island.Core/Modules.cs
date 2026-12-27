@@ -156,6 +156,11 @@ public sealed record AppNotification(uint Id, string App, string Title, string T
 {
     /// <summary>Что нарисовать: лицо отправителя, а в его углу значок того, откуда он пишет. Лица нет — один значок.</summary>
     public (Picture? Main, Picture? Badge) Pictures => Face is null || Icon is not null && Icon.LooksLike(Face) ? (Icon, null) : (Face, Icon);
+
+    /// <summary>
+    /// О нём ли окошко Windows, в котором написано это. Подпись сайта и всё, что набрано не простыми строками, в окошке стоит отдельно, а слушатель отдаёт вместе с текстом.
+    /// </summary>
+    public bool Says(string title, string text) => Title == title && (text.Length == 0 || Text == text || Text.StartsWith(text + ' ', StringComparison.Ordinal));
 }
 
 /// <summary>
@@ -182,6 +187,13 @@ public interface INotificationService
 
     /// <summary>Окошко Windows уже на экране, а сигнала о новом могло и не быть: проверяет сама.</summary>
     void Check();
+
+    /// <summary>Читает сами окошки Windows, которые сейчас на экране: бывают и такие, о которых слушатель не скажет никогда, например её собственные советы.</summary>
+    /// <returns>Известные возвращает такими, какими их знает остров, а об остальных известно только написанное: программы у них нет, а номер им даёт остров.</returns>
+    Task<AppNotification[]> ReadToasts();
+
+    /// <summary>Кладёт в историю прочитанное в окошке: больше его нигде нет.</summary>
+    void Keep(AppNotification notification);
 
     /// <summary>Делает следующий шаг к доступу: подключает уведомления, запрашивает разрешение или открывает параметры Windows.</summary>
     void RequestAccess();

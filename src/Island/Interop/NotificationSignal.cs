@@ -13,7 +13,6 @@ static unsafe partial class NotificationSignal
     /// <summary>WNF_SHEL_NOTIFICATION_COUNT, сколько их в центре уведомлений Windows 11, и WNF_SHEL_NOTIFICATIONS, сколько непрочитанных: по нему то же узнают в Windows 10.</summary>
     static readonly ulong[] s_states = [0x0D83063EA3B8D035, 0x0D83063EA3BC1035];
 
-    static volatile Action? s_changed;
     static readonly nint[] s_subscriptions = new nint[s_states.Length];
 
     [LibraryImport("ntdll.dll")]
@@ -23,10 +22,11 @@ static unsafe partial class NotificationSignal
     [LibraryImport("ntdll.dll")]
     private static partial int RtlUnsubscribeWnfNotificationWaitForCompletion(nint subscription);
 
-    /// <param name="changed">Вызывается в чужом потоке.</param>
-    public static void Start(Action changed)
+    /// <summary>Приходит в чужом потоке, и задерживаться в нём нельзя.</summary>
+    public static event Action? Raised;
+
+    public static void Start()
     {
-        s_changed = changed;
         if (s_subscriptions[0] != 0) return;
         try
         {
@@ -41,7 +41,6 @@ static unsafe partial class NotificationSignal
 
     public static void Stop()
     {
-        s_changed = null;
         foreach (nint subscription in s_subscriptions)
             if (subscription != 0) RtlUnsubscribeWnfNotificationWaitForCompletion(subscription);
         Array.Clear(s_subscriptions);
@@ -50,8 +49,8 @@ static unsafe partial class NotificationSignal
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static int OnChanged(ulong stateName, uint changeStamp, void* typeId, void* context, void* data, uint length)
     {
+        Raised?.Invoke(); // журнал подождёт: запись на диск длится столько же, сколько остаётся до окошка
         Log.Write("сигнал", $"{Array.IndexOf(s_states, stateName) + 1}: в центре уведомлений что-то изменилось, штамп {changeStamp}, число {(data != null && length >= 4 ? *(uint*)data : 0)}");
-        s_changed?.Invoke();
         return 0;
     }
 }

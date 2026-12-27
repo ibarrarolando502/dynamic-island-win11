@@ -42,6 +42,19 @@ public class IslandModelTests
     }
 
     [Fact]
+    public void Old_timer_signal_does_not_cover_what_the_hidden_island_comes_out_with()
+    {
+        _model.SetHidden(true);
+        _model.ShowTimerDone(T);
+        Assert.Equal(IslandMode.Hidden, At(1));
+        _model.SetHidden(false);
+        _model.ForgetTimerDone();
+        _model.ShowPeek(T + 5);
+        Assert.Equal(IslandMode.Peek, At(5));
+        Assert.Equal(IslandMode.Rest, At(5 + IslandModel.PeekDuration));
+    }
+
+    [Fact]
     public void Lower_priority_returns_when_higher_one_expires()
     {
         _model.SetTimer(true);

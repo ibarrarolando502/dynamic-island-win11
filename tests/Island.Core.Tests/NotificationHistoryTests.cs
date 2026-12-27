@@ -26,6 +26,29 @@ public class NotificationHistoryTests
         Assert.Equal("мама", Titles);
     }
 
+    [Theory]
+    [InlineData("бро", "привет", true)]
+    [InlineData("бро", "привет web.telegram.org", true)] // подпись сайта в окошке стоит отдельно
+    [InlineData("бро", "приветище", false)]
+    [InlineData("бро", "другое", false)]
+    [InlineData("мама", "привет", false)]
+    public void Is_told_apart_by_what_the_Windows_popup_says(string title, string text, bool isIt) =>
+        Assert.Equal(isIt, Item(title, 0, text).Says("бро", "привет"));
+
+    [Fact]
+    public void What_was_read_from_a_popup_is_kept_once_and_survives_a_restart()
+    {
+        var read = Item("Совет", 0, "Попробуйте новое", app: "", id: uint.MaxValue - 1);
+        Assert.True(_history.Merge([read], s_now));
+        Assert.False(_history.Merge([read], s_now));
+        Assert.True(_history.Merge([read with { Id = uint.MaxValue - 2, Time = s_now.AddSeconds(20) }], s_now.AddSeconds(20))); // то же окошко прочли ещё раз
+        Assert.Equal("Совет", Titles);
+        Assert.Equal("Совет", NotificationHistory.Read(_history.Write())!.Items.Single().Title);
+    }
+
+    [Fact]
+    public void Popup_with_a_picture_only_is_known_by_its_title() => Assert.True(Item("бро", 0, "Фотография").Says("бро", ""));
+
     [Fact]
     public void Learns_the_site_later_and_does_not_forget_it()
     {

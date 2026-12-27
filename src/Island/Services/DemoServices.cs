@@ -408,6 +408,8 @@ static class DemoServices
         public void Reload() { }
         public void Refresh() { }
         public void Check() { }
+        public Task<AppNotification[]> ReadToasts() => Task.FromResult<AppNotification[]>([]);
+        public void Keep(AppNotification notification) { }
         public void Open(AppNotification notification, bool isByKey = false) => Set([.. Items.Where(item => item.Id != notification.Id)]);
 
         public void Dismiss(AppNotification notification)

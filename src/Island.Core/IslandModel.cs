@@ -150,6 +150,9 @@ public sealed class IslandModel
 
     public void ShowTimerDone(double now) => _doneUntil = now + TimerDoneDuration;
 
+    /// <summary>Время вышло, пока острова на экране не было, а теперь он выходит с другим: того, с чем он вышел, старый сигнал закрыть не должен.</summary>
+    public void ForgetTimerDone() => _doneUntil = double.NegativeInfinity;
+
     public void PointerEnter(double now)
     {
         if (_hidden || IsPointerOver) return;
