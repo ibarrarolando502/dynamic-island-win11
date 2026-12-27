@@ -19,9 +19,8 @@ public class DayEventsTests
             return Questions[^1].Task;
         }
 
-        public bool IsConnected => true;
-        public bool IsLoaded => true;
-        public string? Problem => null;
+        public LinkState? StateOf(CalendarLink link) => new(IsLoaded: true, IsEmpty: false, Problem: null);
+        public IReadOnlyList<CalendarEvent> Overdue => [];
         public bool CanRestore => false;
         public bool IsSaved => true;
         public event Action? Changed { add { } remove { } }
@@ -31,8 +30,8 @@ public class DayEventsTests
         public void Add(EventPlan plan) { }
         public void Remove(CalendarEvent item, bool isSeries) { }
         public void Restore() { }
-        public bool Connect(string link) => false;
-        public void Disconnect() { }
+        public LinkAnswer Connect(string link) => LinkAnswer.NotLink;
+        public void Disconnect(CalendarLink link) { }
         public void Refresh() { }
         public void Reload() { }
     }

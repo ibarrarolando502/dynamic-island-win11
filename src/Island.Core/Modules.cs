@@ -8,6 +8,15 @@ namespace Island.Core;
 // Договоры модулей раскрытой панели. Правила те же, что в Services.cs: службы живут в потоке интерфейса,
 // события приходят в нём же и только при настоящем изменении, долгая работа идёт в фоне.
 
+/// <summary>Чем день важен для задачи.</summary>
+public enum TaskDay
+{
+    /// <summary>На этот день она назначена.</summary>
+    Planned,
+    /// <summary>Это её крайний срок.</summary>
+    Deadline,
+}
+
 /// <param name="Start">Местное время.</param>
 /// <param name="End">Местное время; у события на весь день — полночь следующего дня.</param>
 /// <param name="Own">Запись, из которой взято это событие, если оно записано в самом острове; null у событий чужого календаря.</param>
@@ -15,33 +24,63 @@ public sealed record CalendarEvent(string Title, string Place, DateTime Start, D
 {
     static readonly int[] s_usual = [10, 0];
 
+    /// <summary>Чем этот день важен для задачи; null, если это не задача, а событие. Сделанных задач здесь не бывает.</summary>
+    public TaskDay? Task { get; init; }
+
+    /// <summary>Номер задачи: две задачи одного дня могут и называться одинаково, а часов, чтобы их различить, у них нет.</summary>
+    public string Id { get; init; } = "";
+
+    public bool IsTask => Task is not null;
+
+    /// <summary>Задача на день, без часов.</summary>
+    public bool IsDayTask => IsTask && IsAllDay;
+
     /// <summary>За сколько минут до начала напомнить. В чужом календаре о напоминаниях не спрашивают.</summary>
     public IReadOnlyList<int> Leads => Own?.Leads ?? (IsAllDay ? [] : s_usual);
 }
 
+/// <summary>Что остров читает по ссылке iCalendar.</summary>
+public enum CalendarLink
+{
+    /// <summary>Чужой календарь: Google, Яндекс, Outlook, iCloud.</summary>
+    Calendar,
+    /// <summary>Задачи Google. В ссылку на календарь он их не включает, и отдаёт их сценарий в учётной записи самого пользователя, см. docs/google-tasks.md.</summary>
+    Tasks,
+}
+
+/// <summary>Чем кончилась попытка подключить ссылку.</summary>
+public enum LinkAnswer
+{
+    Connected,
+    NotLink,
+    /// <summary>Нужна ссылка на задачи, а это другая: на их страницу, на сам сценарий или, когда календарь уже подключён, на что угодно ещё.</summary>
+    NotTasks,
+}
+
+/// <param name="IsLoaded">Ответ уже был хотя бы раз: если событий нет, то их действительно нет.</param>
+/// <param name="IsEmpty">Показать пока нечего: на ближайшие два месяца там ничего нет.</param>
+/// <param name="Problem">Что пошло не так, словами для пользователя; null, если всё в порядке. Прежние события при этом остаются.</param>
+public sealed record LinkState(bool IsLoaded, bool IsEmpty, string? Problem);
+
 /// <summary>
-/// События, записанные в самом острове, и вместе с ними чужой календарь по ссылке iCalendar (Google, Яндекс, Outlook, iCloud).
-/// Из чужого остров только читает.
+/// События, записанные в самом острове, и вместе с ними чужие: календарь и задачи по ссылкам iCalendar. Чужое остров только читает.
 /// </summary>
 public interface ICalendarService
 {
-    /// <summary>Подключён ли чужой календарь.</summary>
-    bool IsConnected { get; }
-
-    /// <summary>Он уже ответил хотя бы раз: если его событий нет, то их действительно нет.</summary>
-    bool IsLoaded { get; }
-
-    /// <summary>Что пошло не так, словами для пользователя; null, если всё в порядке. Прежние события при этом остаются.</summary>
-    string? Problem { get; }
+    /// <summary>Как дела у того, что читается по ссылке; null, если её нет.</summary>
+    LinkState? StateOf(CalendarLink link);
 
     /// <summary>События на ближайшие два месяца, по времени начала, и более далёкие, о которых просили напомнить заранее. Бывают среди них и недавно закончившиеся: о них ещё могут не успеть напомнить.</summary>
     IReadOnlyList<CalendarEvent> Events { get; }
+
+    /// <summary>Задачи, которые не сделали вовремя; недавние первыми.</summary>
+    IReadOnlyList<CalendarEvent> Overdue { get; }
     event Action? Changed;
 
     /// <summary>События, которые к from ещё не закончились, а начинаются раньше to, по времени начала. Считаются в фоне: у чужого календаря бывают тысячи повторений.</summary>
     Task<IReadOnlyList<CalendarEvent>> Between(DateTime from, DateTime to);
 
-    /// <summary>Известны ли все события этого дня. Из чужого календаря остров помнит прошлый месяц и год вперёд.</summary>
+    /// <summary>Известны ли все события этого дня. Из чужого остров помнит прошлый месяц и год вперёд.</summary>
     bool Knows(DateTime day);
 
     /// <summary>События, записанные в самом острове: их можно менять.</summary>
@@ -64,14 +103,14 @@ public interface ICalendarService
     /// <summary>false, если свои события не вышло записать на диск: до перезапуска они есть, а потом пропадут.</summary>
     bool IsSaved { get; }
 
-    /// <summary>Ссылку на чужой календарь могли сменить в настройках: это другая программа, и служба проверяет, та ли она ещё.</summary>
+    /// <summary>Ссылки могли сменить в настройках: это другая программа, и служба проверяет, те ли они ещё.</summary>
     void Reload();
 
-    /// <summary>Подключает календарь. false, если это не похоже на ссылку iCalendar.</summary>
-    bool Connect(string link);
-    void Disconnect();
+    /// <summary>Подключает календарь или задачи: что именно, видно по самой ссылке. Новая ссылка на задачи заменяет прежнюю.</summary>
+    LinkAnswer Connect(string link);
+    void Disconnect(CalendarLink link);
 
-    /// <summary>Спрашивает календарь заново, если прошлый ответ старше пяти минут. Вызывается, когда открывают страницу; сам календарь обновляется раз в полчаса.</summary>
+    /// <summary>Спрашивает чужое заново, если прошлый ответ не свежий. Вызывается, когда календарь открывают; а так чужое обновляется раз в полчаса.</summary>
     void Refresh();
 }
 

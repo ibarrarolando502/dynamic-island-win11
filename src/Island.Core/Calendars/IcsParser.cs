@@ -4,7 +4,7 @@ using System.Text;
 namespace Island.Core.Calendars;
 
 /// <summary>
-/// Собирает из строк файла события, которые ещё понадобятся. Давние отбрасываются сразу, поэтому история за десять лет память
+/// Собирает из строк файла события и задачи, которые ещё понадобятся. Давние отбрасываются сразу, поэтому история за десять лет память
 /// не занимает. Файл чужой: испорченное событие пропускается, остальные остаются.
 /// </summary>
 sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTime, DateTime> toLocal)
@@ -28,13 +28,13 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
     readonly StringBuilder _uid = new(), _title = new(), _place = new(), _zoneName = new();
     readonly List<(IcsTime Start, TimeSpan? Length)> _dates = [], _excluded = [];
     readonly List<IcsZone.Shift> _shifts = [];
-    IcsTime? _start, _end, _original;
+    IcsTime? _start, _end, _due, _original;
     TimeSpan _duration;
     TimeSpan? _before, _after;
     Recurrence? _rule;
-    bool _isCancelled;
+    bool _isCancelled, _isDone;
 
-    /// <summary>Вложенность разделов, которые не нужны: напоминаний внутри событий, задач, заметок.</summary>
+    /// <summary>Вложенность разделов, которые не нужны: напоминаний внутри событий, заметок.</summary>
     int _ignored;
     bool _isCalendar, _isComplete;
 
@@ -65,7 +65,7 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
         switch (reader.ReadKeyword())
         {
             case "VCALENDAR": (_isCalendar, _isComplete) = (true, false); break;
-            case "VEVENT" or "STANDARD" or "DAYLIGHT": StartOver(); break;
+            case "VEVENT" or "VTODO" or "STANDARD" or "DAYLIGHT": StartOver(); break;
             case "VTIMEZONE":
                 StartOver();
                 _zoneName.Clear();
@@ -81,6 +81,7 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
         {
             case "VCALENDAR": _isComplete = true; break;
             case "VEVENT": FinishEvent(); break;
+            case "VTODO": FinishTask(); break;
             case "STANDARD" or "DAYLIGHT": FinishShift(); break;
             case "VTIMEZONE": Zone(_zoneName.ToString())?.Define(_shifts); break;
             default: _ignored = Math.Max(0, _ignored - 1); break;
@@ -94,7 +95,7 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
         foreach (var text in (ReadOnlySpan<StringBuilder>)[_uid, _title, _place]) text.Clear();
         _dates.Clear();
         _excluded.Clear();
-        (_start, _end, _original, _duration, _before, _after, _rule, _isCancelled) = (null, null, null, default, null, null, null, false);
+        (_start, _end, _due, _original, _duration, _before, _after, _rule, _isCancelled, _isDone) = (null, null, null, null, default, null, null, null, false, false);
     }
 
     void ReadProperty()
@@ -103,12 +104,18 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
         {
             case "DTSTART": _start = ReadTime(); break;
             case "DTEND": _end = ReadTime(); break;
+            case "DUE": _due = ReadTime(); break;
             case "DURATION": _duration = IcsTime.ParseDuration(reader.ReadKeyword()); break;
             case "RECURRENCE-ID": _original = ReadTime(); break;
             case "RRULE": _rule = Recurrence.Parse(reader.ReadKeyword()); break;
             case "RDATE": ReadDates(_dates); break;
             case "EXDATE": ReadDates(_excluded); break;
-            case "STATUS": _isCancelled = reader.ReadKeyword() is "CANCELLED"; break;
+            case "STATUS":
+                var status = reader.ReadKeyword();
+                _isCancelled = status is "CANCELLED";
+                _isDone |= status is "COMPLETED";
+                break;
+            case "COMPLETED": _isDone = true; break; // здесь стоит время, когда задачу сделали
             case "UID": reader.ReadText(_uid, MaxText); break;
             case "SUMMARY": reader.ReadText(_title, MaxText); break;
             case "LOCATION": reader.ReadText(_place, MaxText); break;
@@ -118,7 +125,23 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
         }
     }
 
-    void FinishEvent()
+    /// <summary>
+    /// У задачи бывают два дня: на какой она назначена и к какому её нужно сделать. Раньше может стоять любой: пропущенную задачу переносят,
+    /// а крайний срок остаётся прежним. Одного из них может и не быть.
+    /// </summary>
+    void FinishTask()
+    {
+        (TaskDay First, TaskDay? Last) days = (TaskDay.Planned, _due is null && _duration == default ? null : TaskDay.Deadline);
+        if (_start is not { } start) (_start, _end, _duration, days) = (_due, null, default, (TaskDay.Deadline, null));
+        else if (_due is { } due && due.Value < start.Value) (_start, _end, days) = (due, start, (TaskDay.Deadline, TaskDay.Planned));
+        else _end = _due;
+        _due = null;
+        _isCancelled |= _isDone;
+        FinishEvent(_uid.ToString(), days);
+    }
+
+    /// <param name="taskId">null, если это не задача.</param>
+    void FinishEvent(string? taskId = null, (TaskDay, TaskDay?) taskDays = default)
     {
         if (_start is not { } start) return;
         _start = null; // раздел может закрываться и дважды
@@ -135,6 +158,8 @@ sealed class IcsParser(IcsReader reader, DateTime from, DateTime to, Func<DateTi
             Title = ToLine(_title) is { Length: > 0 } title ? title : L("Без названия", "Untitled"),
             Place = ToLine(_place),
             Excluded = [.. _excluded.Select(date => date.Start).Where(IsNear)],
+            TaskId = taskId,
+            TaskDays = taskDays,
         };
         if (!item.IsWithin(from, to, toLocal)) return;
         _events.Add(item);

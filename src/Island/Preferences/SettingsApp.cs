@@ -81,6 +81,7 @@ sealed class SettingsApp : IDisposable
             if (!_view.Press(key, isRepeat)) loop.Quit();
         });
         _window.Recorded += (key, modifiers) => Do(() => _view.Record(key, modifiers));
+        _window.Activated += () => Do(() => _view.Activate());
         _window.Deactivated += () => Do(() => _view.Deactivate());
         _window.ScaleChanged += () => Do(Rebuild);
         _window.CloseRequested += loop.Quit;

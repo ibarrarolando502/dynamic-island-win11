@@ -7,7 +7,7 @@ namespace Island.Core.Calendars;
 public sealed class CalendarFile
 {
     /// <summary>Больше показать всё равно негде.</summary>
-    const int MaxEvents = 1000;
+    internal const int MaxEvents = 1000;
 
     readonly DateTime _from, _to;
     readonly Func<DateTime, DateTime> _toLocal;
@@ -59,7 +59,12 @@ public sealed class CalendarFile
         return Arrange(_events.SelectMany(item => item.Between(from, to, _toLocal)));
     }
 
-    /// <summary>Собирает события в один список по времени начала.</summary>
+    /// <summary>Задачи, которые не сделали вовремя; недавние первыми.</summary>
+    public List<CalendarEvent> Overdue(DateTime now) =>
+        [.. _events.Select(item => item.Overdue(_from, now.Date, _toLocal)).OfType<CalendarEvent>()
+            .OrderByDescending(task => task.Start).ThenBy(task => task.Title, StringComparer.Ordinal).ThenBy(task => task.Id, StringComparer.Ordinal).Take(MaxEvents)];
+
+    /// <summary>Собирает события в один список по времени начала. Задачи на день стоят после его событий: у тех есть часы.</summary>
     public static List<CalendarEvent> Arrange(IEnumerable<CalendarEvent> items)
     {
         // Нелепый файл может дать и миллионы повторений.
@@ -79,10 +84,13 @@ public sealed class CalendarFile
     /// <summary>Порядок полный, чтобы одинаковые наборы событий и в списке стояли одинаково.</summary>
     static int Compare(CalendarEvent a, CalendarEvent b)
     {
-        int order = a.Start.CompareTo(b.Start);
+        int order = PlaceOf(a).CompareTo(PlaceOf(b));
         if (order == 0) order = a.End.CompareTo(b.End);
         if (order == 0) order = string.CompareOrdinal(a.Title, b.Title);
-        return order != 0 ? order : string.CompareOrdinal(a.Place, b.Place);
+        if (order == 0) order = string.CompareOrdinal(a.Place, b.Place);
+        return order != 0 ? order : string.CompareOrdinal(a.Id, b.Id);
+
+        static DateTime PlaceOf(CalendarEvent item) => item.IsDayTask ? item.Start.AddDays(1).AddTicks(-1) : item.Start;
     }
 
     /// <summary>

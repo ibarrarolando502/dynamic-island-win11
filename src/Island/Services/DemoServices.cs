@@ -234,14 +234,14 @@ static class DemoServices
 
     sealed class Calendar : ICalendarService
     {
-        public bool IsConnected { get; private set; } = true;
-        public bool IsLoaded => true;
-        public string? Problem => null;
+        public LinkState? StateOf(CalendarLink link) => link == CalendarLink.Calendar && _isConnected ? new(IsLoaded: true, IsEmpty: false, Problem: null) : null;
         public bool IsSaved => true;
         public IReadOnlyList<CalendarEvent> Events { get; private set; }
+        public IReadOnlyList<CalendarEvent> Overdue => [];
         public OwnCalendar Own => _own;
         public event Action? Changed;
 
+        bool _isConnected = true;
         IReadOnlyList<CalendarEvent> _foreign;
         OwnCalendar _own;
         OwnCalendar? _before;
@@ -299,17 +299,17 @@ static class DemoServices
             Changed?.Invoke();
         }
 
-        public bool Connect(string link)
+        public LinkAnswer Connect(string link)
         {
-            if (!link.Contains("://")) return false;
-            (IsConnected, _foreign) = (true, CreateEvents());
+            if (!link.Contains("://")) return LinkAnswer.NotLink;
+            (_isConnected, _foreign) = (true, CreateEvents());
             Change(_own, null);
-            return true;
+            return LinkAnswer.Connected;
         }
 
-        public void Disconnect()
+        public void Disconnect(CalendarLink link)
         {
-            (IsConnected, _foreign) = (false, []);
+            (_isConnected, _foreign) = (false, []);
             Change(_own, null);
         }
 

@@ -26,7 +26,9 @@ static class Updates
     const string Repository = "ibarrarolando502/dynamic-island-win11";
     /// <summary>Открытая часть ключа, которым подписаны выпуски. Закрытая хранится у автора, см. release.ps1.</summary>
     const string PublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEiksnqlIdeMhOSNAQ6/F3kgSdfI03bVyjJdd1UaSjdIzAyClSRrxGKMmQfxRytjXx5NTeNjAFcioQxwDSOLpLgA==";
-    const string Releases = $"https://github.com/{Repository}/releases/";
+    /// <summary>Страница острова: там и описание, и выпуски.</summary>
+    public const string Site = $"https://github.com/{Repository}";
+    const string Releases = $"{Site}/releases/";
 
     const string SetupName = "DynamicIslandSetup.exe", NoteName = "update.txt";
     /// <summary>Больше этого установщик не бывает, и дольше этого его не ждут.</summary>

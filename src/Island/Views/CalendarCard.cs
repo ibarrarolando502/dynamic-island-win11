@@ -401,7 +401,7 @@ sealed class CalendarCard : Card
             : canRestore ? L($"{_notice}. Ctrl+Z вернёт как было", $"{_notice}. Ctrl+Z undoes it")
             : now < _doneAt + NoticeTime ? _notice
             : _shown is { } item ? Describe(item, time)
-            : _calendar.Problem is { } problem ? L($"Календарь по ссылке: {char.ToLower(problem[0])}{problem[1..]}", $"Calendar by link: {char.ToLower(problem[0])}{problem[1..]}") : "";
+            : DescribeProblem(CalendarLink.Calendar, L("Календарь по ссылке", "Calendar by link")) ?? DescribeProblem(CalendarLink.Tasks, L("Задачи Google", "Google Tasks")) ?? "";
         // Подробности стоят в той же строке, а если не помещаются, переходят на следующую: обрезанное «Каждый понедел…» хуже, чем лишняя строка.
         string more = hasLine ? _details : "";
         if (more.Length > 0 && Painter.Measure($"{note}. {more}", TextStyle.Caption) <= Width - 2 * Side) (note, more) = ($"{note}. {more}", "");
@@ -457,7 +457,7 @@ sealed class CalendarCard : Card
         bool isToday = day == _today;
         foreach (var item in _monthEvents.On(day) ?? _dayEvents.On(day) ?? [])
         {
-            bool isOver = CalendarFile.LeavesAt(item) <= time;
+            bool isOver = !item.IsTask && CalendarFile.LeavesAt(item) <= time; // задачу, которую не сделали, ждут и после срока
             if (isOver && isToday && _day is null && _preview is null) continue; // сегодня важнее то, что впереди
             entries.Add(new(item, OnDay(item, day), item == _shown ? ChipLook.Marked : isOver ? ChipLook.Faded : ChipLook.Usual));
         }
@@ -479,15 +479,29 @@ sealed class CalendarCard : Card
             }
         }
         else if (isToday && _day is null)
+        {
+            int near = entries.Count(entry => !entry.Event.IsTask); // события сегодня пройдут, а задачи простоят весь день и заслонили бы завтрашнее
             foreach (var item in _calendar.Events)
-                if (item.Start.Date > day && entries.Count < MaxComing) entries.Add(new(item, Coming(item, time), item == _shown ? ChipLook.Marked : ChipLook.Usual));
+                if (item.Start.Date > day && near++ < MaxComing) Add(item);
+            // Пропущенное стоит последним: старых задач бывает много, а важнее то, что впереди.
+            foreach (var item in _calendar.Overdue) Add(item);
+
+            void Add(CalendarEvent item) => entries.Add(new(item, Coming(item, time), item == _shown ? ChipLook.Marked : ChipLook.Usual));
+        }
         return entries;
     }
 
     static string OnDay(CalendarEvent item, DateTime day) => EventTimes.Sentence(EventTimes.OnDay(item, day), hasDay: false);
     static string Coming(CalendarEvent item, DateTime now) => EventTimes.Sentence(EventTimes.Coming(item, isRunning: item.Start <= now && item.End > now && !item.IsAllDay, now), hasDay: true);
 
-    string DescribeEmpty(DateTime day) => _calendar.Knows(day) || !_calendar.IsConnected ? L("Событий нет", "No events") : _calendar.IsLoaded ? L("Так далеко календарь не загружен", "The calendar isn't loaded that far") : L("Загружаю события", "Loading events");
+    string DescribeEmpty(DateTime day) =>
+        _calendar.Knows(day) ? L("Событий нет", "No events")
+        : _calendar.Knows(_today) ? L("Так далеко не загружено", "Not loaded that far")
+        : Array.Exists(Enum.GetValues<CalendarLink>(), link => _calendar.StateOf(link) is { IsLoaded: false }) ? L("Загружаю события", "Loading events")
+        : L("Не загружено", "Not loaded");
+
+    /// <summary>Что не так с чужим; null, если всё в порядке.</summary>
+    string? DescribeProblem(CalendarLink link, string name) => _calendar.StateOf(link)?.Problem is { } problem ? $"{name}: {char.ToLower(problem[0])}{problem[1..]}" : null;
 
     string _details = ""; // что ещё стоит знать о том, что случится по Enter: повторение, напоминание
 
@@ -502,7 +516,7 @@ sealed class CalendarCard : Card
             EditQuestion.What => question.Targets.Count > 0 ? L("Какое событие? Выберите стрелками и нажмите Enter", "Which event? Choose with the arrows and press Enter") : L("Записанных событий пока нет", "No events saved yet"),
             EditQuestion.Which => L("Какое из них? Выберите стрелками и нажмите Enter", "Which of them? Choose with the arrows and press Enter"),
             EditQuestion.OtherDay => question.Targets.Count > 0 ? L("В этот день такого нет. Может быть, это?", "Nothing like that on this day. Maybe this one?") : L($"В этот день такого нет{tab}", $"Nothing like that on this day{tab}"),
-            EditQuestion.Foreign => L("Событие чужого календаря: остров его только читает", "This event is from another calendar: the island only reads it"),
+            EditQuestion.Foreign => L("Это из чужого календаря или задач: остров их только читает", "This is from another calendar or tasks: the island only reads them"),
             EditQuestion.How => L("Что изменить? Например: на завтра в 15, на час позже", "What should change? For example: to tomorrow at 3pm, an hour later"),
             _ => question.Targets.Count > 0 ? L("Такого нет. Может быть, одно из этих?", "No such event. Maybe one of these?") : L($"Такого события нет{tab}", $"No such event{tab}"),
         };

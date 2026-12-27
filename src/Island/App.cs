@@ -349,6 +349,7 @@ sealed class App : IDisposable
         _called = null;
         if (_isGreeting && mode != IslandMode.Hidden) (_isGreeting, _greet.Due) = (false, now + GreetDelay);
         view.Equalizer?.SetLevels(_levels); // с прошлого показа там остались старые полосы
+        if (view is MediaView music) (music.IsTucked, music.IsPointerOver) = (_model.IsTucked, _model.IsPointerOver);
         double viewNext = view.Update(now);
         if (mode != IslandMode.Hidden && !_model.IsTucked) next = Math.Min(next, viewNext); // часам, которых не видно, незачем просыпаться каждую минуту
         bool isMoving = _stage.Show(view, _model.IsPointerOver, now);

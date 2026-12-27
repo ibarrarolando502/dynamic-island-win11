@@ -16,19 +16,46 @@ sealed class IcsEvent(IcsTime start, IcsTime? end, TimeSpan duration, Recurrence
     /// <summary>Событие, записанное в самом острове; null у событий из чужого календаря.</summary>
     public OwnEvent? Own { get; init; }
 
+    /// <summary>Номер задачи; null, если это не задача.</summary>
+    public string? TaskId { get; init; }
+
+    /// <summary>Чем для задачи важны её дни: первый стоит на месте начала события, второй, если он есть, на месте конца.</summary>
+    public (TaskDay First, TaskDay? Last) TaskDays { get; init; }
+
     /// <summary>Застанет ли хоть одно повторение этот промежуток местного времени. Пояса при этом могут быть ещё неизвестны.</summary>
     public bool IsWithin(DateTime from, DateTime to, Func<DateTime, DateTime> toLocal) => Occurrences(from - s_zoneGap, to + s_zoneGap, toLocal, s_zoneGap).Any();
 
     /// <summary>Повторения, которые к <paramref name="from"/> ещё не закончились, а начинаются раньше <paramref name="to"/>. Время местное.</summary>
-    public IEnumerable<CalendarEvent> Between(DateTime from, DateTime to, Func<DateTime, DateTime> toLocal)
+    public IEnumerable<CalendarEvent> Between(DateTime from, DateTime to, Func<DateTime, DateTime> toLocal) =>
+        Items(from, to, toLocal).Where(item => item.Start < to && CalendarFile.LeavesAt(item) > from);
+
+    /// <summary>Задача, которую к этому дню не сделали: прошёл последний из её дней. Из повторений — самое недавнее.</summary>
+    public CalendarEvent? Overdue(DateTime from, DateTime today, Func<DateTime, DateTime> toLocal) => TaskId is null ? null
+        : Between(from, today, toLocal).Where(item => item.Task == (TaskDays.Last ?? TaskDays.First)).Take(CalendarFile.MaxEvents).MaxBy(item => item.Start);
+
+    /// <summary>То, что стоит в календаре. Задача не тянется от одного своего дня до другого, а стоит на обоих.</summary>
+    IEnumerable<CalendarEvent> Items(DateTime from, DateTime to, Func<DateTime, DateTime> toLocal)
     {
+        var day = TimeSpan.FromDays(start.IsDate ? 1 : 0);
         foreach (var (value, length) in Occurrences(from - s_zoneGap, to + s_zoneGap, toLocal))
+        {
+            if (TaskId is null)
+            {
+                yield return Item(value, length, null);
+                continue;
+            }
+            var first = Item(value, day, TaskDays.First);
+            var last = TaskDays.Last is { } its ? Item(value + length, day, its) : null;
+            if (last is null || last.Start.Date > first.Start.Date) yield return first; // дважды на одном дне задача не стоит
+            if (last is not null) yield return last;
+        }
+
+        CalendarEvent Item(DateTime value, TimeSpan length, TaskDay? task)
         {
             // Конец тоже отсчитан по часам события: ночная смена кончается в одно и то же время и в ночь перевода часов.
             var begins = (start with { Value = value }).In(null, toLocal);
             var ends = (start with { Value = value + length }).In(null, toLocal);
-            var item = new CalendarEvent(Title, Place, begins, ends > begins ? ends : begins, start.IsDate, Own);
-            if (begins < to && CalendarFile.LeavesAt(item) > from) yield return item;
+            return new(Title, Place, begins, ends > begins ? ends : begins, start.IsDate, Own) { Task = task, Id = TaskId ?? "" };
         }
     }
 
@@ -37,7 +64,7 @@ sealed class IcsEvent(IcsTime start, IcsTime? end, TimeSpan duration, Recurrence
     IEnumerable<(DateTime Start, TimeSpan Length)> Occurrences(DateTime from, DateTime to, Func<DateTime, DateTime> toLocal, TimeSpan untilGap = default)
     {
         var length = end is { } time ? time.In(start.Zone, toLocal) - start.Value : duration;
-        if (start.IsDate) length = TimeSpan.FromDays(Math.Max(1, length.Days)); // событие без конца занимает один день
+        if (start.IsDate) length = TimeSpan.FromDays(Math.Max(TaskId is null ? 1 : 0, length.Days)); // событие без конца занимает один день, а срок задачи — сам последний день, не следующий за ним
         else if (length < TimeSpan.Zero) length = TimeSpan.Zero;
 
         var last = rule?.Until is { } until ? OnOwnClock(until, toLocal) + untilGap : to;

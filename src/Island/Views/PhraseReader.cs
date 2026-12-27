@@ -69,7 +69,7 @@ sealed class PhraseReader(ICalendarService calendar, TextEditor phrase)
     {
         Question = null;
         if (IsEmpty) return [];
-        var edit = EventPhrase.ParseEdit(phrase.Text, now, day, _picked?.Event ?? shown, _picked is not null, calendar.Own, calendar.Events);
+        var edit = EventPhrase.ParseEdit(phrase.Text, now, day, _picked?.Event ?? shown, _picked is not null, calendar.Own, [.. calendar.Events, .. calendar.Overdue]);
         var plan = edit is null or { IsGuess: true } or { Question: EditQuestion.Missing or EditQuestion.OtherDay } ? EventPhrase.Parse(phrase.Text, now, day, WindowsLook.ToLocal) : null;
         Option? created = plan is null ? null : new(L("записать", "save"), L("записать новым", "save as new"), plan, null);
         if (edit is null) return created is null ? [] : [created];

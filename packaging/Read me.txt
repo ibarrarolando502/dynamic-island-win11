@@ -41,7 +41,7 @@ WHAT GOES ONLINE
 
 Holidays: only the country code.
 Updates: once a day the island asks GitHub for a new version, downloads it and installs it while you are away. To turn this off: settings, "Update by itself".
-Your calendar, if you gave the island a link to it.
+Your calendar and tasks, if you gave the island links to them.
 When you turn HTML into PDF, an invisible browser loads what the page itself refers to.
 Clicking a favorite track opens a YouTube search in the browser.
 Nothing else.

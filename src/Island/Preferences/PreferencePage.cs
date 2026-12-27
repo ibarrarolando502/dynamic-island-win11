@@ -158,6 +158,9 @@ abstract class PreferencePage : Section
     /// <summary>Клавиатура теперь в этом месте; null — нигде.</summary>
     public virtual void Focus(Stop? stop) { }
 
+    /// <summary>К окну вернулись из другой программы.</summary>
+    public virtual void Activate() { }
+
     /// <summary>Клавиатуру забрала другая программа.</summary>
     public virtual void Deactivate() { }
 

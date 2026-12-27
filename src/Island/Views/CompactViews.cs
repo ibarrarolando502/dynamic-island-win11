@@ -184,6 +184,8 @@ sealed class MediaView : QuietView
     /// <summary>Просвет между обложкой и полосами, когда надписи нет. Одна на острове, музыка стоит вольно, а рядом с отсчётом или файлами собирается вместе.</summary>
     const float Loose = 34, Tight = 9;
     const double TitleTime = 4;
+    /// <summary>Столько секунд название ещё видно, когда курсор ушёл.</summary>
+    const double LeaveTime = 1;
     static readonly TextStyle s_time = TextStyle.Counter(15);
 
     readonly IMediaService _media;
@@ -210,10 +212,17 @@ sealed class MediaView : QuietView
 
     public override Equalizer Equalizer => _equalizer;
 
+    /// <summary>Остров задвинут за край экрана: названия там не прочесть, а раздавшись ради него, он потом сузился бы прямо под курсором.</summary>
+    public bool IsTucked { private get; set; }
+    /// <summary>Курсор над островом: название, которое он застал, не уходит, чтобы капсула не выскользнула из-под него.</summary>
+    public bool IsPointerOver { private get; set; }
+
     public override double Update(double now)
     {
         if (_media.Current is not { } media) return Never; // плеер закрылся: содержимое просто растворится
         if (media.Title != _track) (_track, _short, _titleUntil) = (media.Title, Painter.Shorten(media.Title, TextStyle.Strong, MaxTextWidth), now + TitleTime);
+        if (IsTucked) _titleUntil = double.NegativeInfinity;
+        else if (IsPointerOver && _title.Visual.IsVisible) _titleUntil = Math.Max(_titleUntil, now + LeaveTime);
         bool hasTimer = _timer.IsActive, hasTitle = !hasTimer && now < _titleUntil; // с названием отсчёт на четыре секунды уезжал бы в сторону
         _cover.Set(media.Cover, Icons.Music);
         _title.Set(_short, Palette.Ink);

@@ -99,6 +99,7 @@ sealed class SettingsView
     /// <summary>Окно закрывается или картинку собирают заново под другой масштаб.</summary>
     public void Close() => _page.Close();
 
+    public void Activate() => _page.Activate();
     public void Deactivate() => _page.Deactivate();
 
     public void Record(int key, KeyModifiers modifiers) => (_page as KeysPage)?.Record(key, modifiers);
@@ -123,6 +124,8 @@ sealed class SettingsView
     public void PointerPressed(Vector2 point)
     {
         PointerMoved(point);
+        // Второй щелчок двойного: на месте нажатой кнопки только что появилась другая, и метили не в неё.
+        if (_hovered is { } fresh && Core.Clock.Now - fresh.ShownAt < PanelView.DoubleClickTime) return;
         _isRingShown = false;
         _pressed = _hovered;
         var inside = _page.ToContent(point);

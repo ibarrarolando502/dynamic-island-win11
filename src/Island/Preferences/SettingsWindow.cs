@@ -81,7 +81,7 @@ sealed unsafe class SettingsWindow : IDisposable
     public event Action<VIRTUAL_KEY, bool>? KeyPressed;
     /// <summary>Во время записи сочетания: клавиша и всё, что держат вместе с ней; 0 — изменилось только то, что держат.</summary>
     public event Action<int, KeyModifiers>? Recorded;
-    public event Action? Deactivated, ScaleChanged, CloseRequested;
+    public event Action? Activated, Deactivated, ScaleChanged, CloseRequested;
 
     /// <summary>Поднимает окно, открытое другим процессом. Windows это разрешает: его только что запустили щелчком в трее.</summary>
     public static void ShowExisting(string className)
@@ -154,8 +154,8 @@ sealed unsafe class SettingsWindow : IDisposable
                 PInvoke.SetWindowPos(_window, default, place.left, place.top, outer.Width, outer.Height, SET_WINDOW_POS_FLAGS.SWP_NOZORDER | SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE);
                 ScaleChanged?.Invoke();
                 return new LRESULT(0);
-            case PInvoke.WM_ACTIVATE when (w.Value & 0xFFFF) == 0:
-                Deactivated?.Invoke();
+            case PInvoke.WM_ACTIVATE:
+                ((w.Value & 0xFFFF) == 0 ? Deactivated : Activated)?.Invoke();
                 return null;
 
             case PInvoke.WM_MOUSEMOVE:

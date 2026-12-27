@@ -16,7 +16,7 @@ using FILETIME = System.Runtime.InteropServices.ComTypes.FILETIME;
 namespace Island.Services;
 
 /// <summary>
-/// Свои события из файла и чужой календарь по ссылке. Скачивание, разбор и запись на диск идут в фоне, состояние меняется только в потоке интерфейса.
+/// Свои события из файла и чужие по ссылкам: календарь и задачи. Скачивание, разбор и запись на диск идут в фоне, состояние меняется только в потоке интерфейса.
 /// Пока событий нет и ничего не подключено, служба не просыпается.
 /// </summary>
 internal sealed class CalendarService : ICalendarService, IDisposable
@@ -24,6 +24,8 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     enum Trouble { None, NoConnection, BadLink, NotCalendar, TooBig }
 
     static readonly TimeSpan Period = TimeSpan.FromMinutes(30), Fresh = TimeSpan.FromMinutes(5);
+    /// <summary>Задачу только что отметили выполненной, и на острове ищут уже новый список.</summary>
+    static readonly TimeSpan FreshTasks = TimeSpan.FromSeconds(20);
     /// <summary>Сеть появляется в несколько шагов, и в первые мгновения имена серверов ещё не находятся.</summary>
     static readonly TimeSpan NetworkDelay = TimeSpan.FromSeconds(3);
     /// <summary>Через сколько снова попробовать записать свои события, если не вышло.</summary>
@@ -40,10 +42,8 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     OwnCalendar _own;
     OwnCalendar? _before; // каким календарь был до правки или удаления
 
-    Feed? _feed;
+    readonly Dictionary<CalendarLink, Feed> _feeds = [];
     HANDLE _network;
-    DateTime _askAt, _answeredAt; // всемирное время
-    bool _isNetworkNew;
 
     public unsafe CalendarService(AppSettings settings)
     {
@@ -51,22 +51,28 @@ internal sealed class CalendarService : ICalendarService, IDisposable
         _timer = PInvoke.CreateThreadpoolTimer(&OnTimer, null, (TP_CALLBACK_ENVIRON_V3*)null);
         _own = _file.Read(attempts: 10) ?? new();
         Publish(isChanged: false);
-        if (settings.Calendar is { } secret) Open(new Feed { Secret = secret });
+        foreach (var link in Enum.GetValues<CalendarLink>())
+            if (settings.GetLink(link) is { } secret) Open(link, new Feed { Secret = secret });
     }
 
-    public bool IsConnected => _feed is not null;
-    public bool IsLoaded => _answeredAt != default;
     /// <summary>Словами это говорится каждый раз заново: язык острова могли сменить.</summary>
-    public string? Problem => _trouble switch
+    public LinkState? StateOf(CalendarLink link)
     {
-        Trouble.None => null,
-        Trouble.NoConnection => L("Нет связи с календарём", "No connection to the calendar"),
-        Trouble.BadLink => L("Ссылка больше не работает", "The link no longer works"),
-        Trouble.NotCalendar => L("По ссылке не календарь", "The link is not a calendar"),
-        _ => L("Календарь слишком большой", "The calendar is too big"),
-    };
-    Trouble _trouble;
+        if (!_feeds.TryGetValue(link, out var feed)) return null;
+        bool isTasks = link == CalendarLink.Tasks;
+        return new(feed.IsLoaded, feed.Events.Count + feed.Overdue.Count == 0, feed.Trouble switch
+        {
+            Trouble.None => null,
+            Trouble.NoConnection => isTasks ? L("Нет связи", "No connection") : L("Нет связи с календарём", "No connection to the calendar"),
+            Trouble.BadLink => L("Ссылка не работает", "The link doesn't work"),
+            // Чаще всего это значит, что сценарий открыт только своему хозяину: вместо задач Google предлагает войти.
+            Trouble.NotCalendar => isTasks ? L("Сценарий не ответил, проверьте доступ «Все»", "The script didn't answer, check that anyone has access") : L("По ссылке не календарь", "The link is not a calendar"),
+            _ => isTasks ? L("Задач слишком много", "There are too many tasks") : L("Календарь слишком большой", "The calendar is too big"),
+        });
+    }
+
     public IReadOnlyList<CalendarEvent> Events { get; private set; } = [];
+    public IReadOnlyList<CalendarEvent> Overdue { get; private set; } = [];
     public event Action? Changed;
 
     public bool IsSaved { get; private set; } = true;
@@ -74,10 +80,11 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     public async Task<IReadOnlyList<CalendarEvent>> Between(DateTime from, DateTime to)
     {
         var own = _own.Between(from, to);
-        return _feed?.File is not { } file ? CalendarFile.Arrange(own) : await Task.Run(() => CalendarFile.Arrange(own.Concat(file.Between(from, to))));
+        CalendarFile[] files = [.. _feeds.Values.Select(feed => feed.File).OfType<CalendarFile>()];
+        return files.Length == 0 ? CalendarFile.Arrange(own) : await Task.Run(() => CalendarFile.Arrange(own.Concat(files.SelectMany(file => file.Between(from, to)))));
     }
 
-    public bool Knows(DateTime day) => _feed is null || _feed.File?.Knows(day) == true;
+    public bool Knows(DateTime day) => _feeds.Values.All(feed => feed.File?.Knows(day) == true);
 
     // ---- Свои события ----
 
@@ -112,39 +119,46 @@ internal sealed class CalendarService : ICalendarService, IDisposable
         Changed?.Invoke();
     }
 
-    // ---- Чужой календарь ----
+    // ---- По ссылкам ----
 
-    public bool Connect(string link)
+    public LinkAnswer Connect(string address)
     {
-        if (ParseLink(link) is not { } uri) return false;
-        Close();
-        var feed = new Feed { Link = uri };
-        Remember(feed);
-        Open(feed);
+        if (ParseLink(address) is not { } uri) return LinkAnswer.NotLink;
+        // Сценарии пользователей Google живут на своём сервере, и календарей там не бывает. Нет их и на страницах самих задач.
+        bool isTasks = uri.IdnHost is "script.google.com" or "tasks.google.com" || uri.IdnHost == "calendar.google.com" && uri.AbsolutePath.EndsWith("/tasks", StringComparison.Ordinal);
+        var link = isTasks ? CalendarLink.Tasks : CalendarLink.Calendar;
+        // Легко взять не ту ссылку: на задачи, на сам сценарий или на его черновик, который видит только хозяин.
+        // А когда календарь уже есть, ждут только задачи: второй календарь остров не читает.
+        if (isTasks ? !uri.AbsolutePath.EndsWith("/exec", StringComparison.Ordinal) : _feeds.ContainsKey(link)) return LinkAnswer.NotTasks;
+        Close(link);
+        // Записывается она сразу, а не в фоне: окно настроек могут закрыть в следующий же миг, и ссылка пропала бы.
+        _settings.SetLink(link, Secret.Protect(Encoding.UTF8.GetBytes(uri.AbsoluteUri)));
+        Open(link, new Feed { Link = uri });
         Publish(isChanged: true);
-        return true;
+        return LinkAnswer.Connected;
     }
 
-    public void Disconnect()
+    public void Disconnect(CalendarLink link)
     {
-        if (_feed is null) return;
-        _settings.Calendar = null;
-        Close();
+        if (!_feeds.ContainsKey(link)) return;
+        _settings.SetLink(link, null);
+        Close(link);
         Publish(isChanged: true);
     }
 
     public void Reload()
     {
-        byte[]? secret = _settings.Calendar;
-        if (secret is null)
+        bool isChanged = false;
+        foreach (var link in Enum.GetValues<CalendarLink>())
         {
-            Disconnect();
-            return;
+            byte[]? secret = _settings.GetLink(link);
+            var feed = _feeds.GetValueOrDefault(link);
+            if (secret is null ? feed is null : feed?.Secret is { } known && secret.AsSpan().SequenceEqual(known)) continue;
+            Close(link);
+            if (secret is not null) Open(link, new Feed { Secret = secret });
+            isChanged = true;
         }
-        if (_feed?.Secret is { } known && secret.AsSpan().SequenceEqual(known)) return;
-        Close();
-        Open(new Feed { Secret = secret });
-        Publish(isChanged: true);
+        if (isChanged) Publish(isChanged: true);
     }
 
     public void Refresh()
@@ -154,14 +168,17 @@ internal sealed class CalendarService : ICalendarService, IDisposable
             (_own, _before) = (fresh, null);
             Publish(isChanged: true);
         }
-        if (_feed is { IsBusy: false } && (DateTime.UtcNow - _answeredAt).Duration() > Fresh) _askAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        // Неудачный ответ свежим не бывает: ссылка та же, а сценарий тем временем могли исправить.
+        foreach (var (link, feed) in _feeds)
+            if (!feed.IsBusy && (feed.Trouble != Trouble.None || (now - feed.AnsweredAt).Duration() > (link == CalendarLink.Tasks ? FreshTasks : Fresh))) feed.AskAt = now;
         Update();
     }
 
     public unsafe void Dispose()
     {
         s_instance = null;
-        Close();
+        foreach (var link in Enum.GetValues<CalendarLink>()) Close(link);
         // Начатый обработчик должен закончиться раньше, чем исчезнет таймер.
         PInvoke.SetThreadpoolTimer(_timer, (FILETIME*)null, 0, 0);
         PInvoke.WaitForThreadpoolTimerCallbacks(_timer, true);
@@ -181,61 +198,56 @@ internal sealed class CalendarService : ICalendarService, IDisposable
         catch (Exception e) when (e is UriFormatException or IndexOutOfRangeException) { return null; } // вторая — ошибка в самой .NET
     }
 
-    /// <summary>Сразу, а не в фоне: окно настроек могут закрыть в следующий же миг, и ссылка пропала бы.</summary>
-    void Remember(Feed feed) => _settings.Calendar = Secret.Protect(Encoding.UTF8.GetBytes(feed.Link!.AbsoluteUri));
-
-    unsafe void Open(Feed feed)
+    unsafe void Open(CalendarLink link, Feed feed)
     {
-        _feed = feed;
-        _askAt = DateTime.UtcNow;
-        HANDLE network;
-        PInvoke.NotifyNetworkConnectivityHintChange(&OnNetwork, null, false, &network);
-        _network = network;
-        Update();
+        if (_feeds.Count == 0)
+        {
+            HANDLE network;
+            PInvoke.NotifyNetworkConnectivityHintChange(&OnNetwork, null, false, &network);
+            _network = network;
+        }
+        _feeds.Add(link, feed);
+        Update(link, feed);
     }
 
-    void Close()
+    void Close(CalendarLink link)
     {
-        if (_feed is null) return;
-        (_feed, _trouble, _answeredAt) = (null, Trouble.None, default);
-        PInvoke.CancelMibChangeNotify2(_network);
+        if (_feeds.Remove(link) && _feeds.Count == 0) PInvoke.CancelMibChangeNotify2(_network);
     }
 
-    /// <summary>Если пора, спрашивает чужой календарь, и в любом случае пересчитывает список: одни события закончились, другие стали ближе двух месяцев.</summary>
-    async void Update()
+    /// <summary>Если пора, спрашивает чужое, и в любом случае пересчитывает списки: одни события закончились, другие стали ближе двух месяцев.</summary>
+    void Update()
     {
         if (!IsSaved) Save();
-        if (_feed is not { IsBusy: false } feed)
-        {
-            Publish(isChanged: false);
-            return;
-        }
-        feed.IsBusy = true;
-        bool isAsking = DateTime.UtcNow >= _askAt;
-        var before = feed.File;
-        _isNetworkNew = false;
+        var idle = _feeds.Where(item => !item.Value.IsBusy).ToList();
+        foreach (var (link, feed) in idle) Update(link, feed);
+        if (idle.Count == 0) Publish(isChanged: false);
+    }
+
+    async void Update(CalendarLink link, Feed feed)
+    {
+        (feed.IsBusy, feed.IsNetworkNew) = (true, false);
+        bool isAsking = DateTime.UtcNow >= feed.AskAt, wasLoaded = feed.IsLoaded;
+        var before = (feed.File, feed.Trouble);
         await Task.Run(() => feed.Read(isAsking));
         feed.IsBusy = false;
-        if (feed != _feed) return; // тем временем подключили другой календарь или отключили этот
+        if (_feeds.GetValueOrDefault(link) != feed) return; // тем временем подключили другую ссылку или отключили эту
 
         if (feed.Link is null)
         {
             // Ссылку зашифровал другой пользователь или другой компьютер: её не прочитать, нужно подключаться заново.
-            Close();
+            Close(link);
             Publish(isChanged: true);
             return;
         }
-        bool wasLoaded = IsLoaded;
         if (isAsking)
         {
             bool isAnswered = feed.Trouble != Trouble.NoConnection;
-            if (isAnswered) _answeredAt = DateTime.UtcNow;
+            if (isAnswered) feed.AnsweredAt = DateTime.UtcNow;
             // Сеть могла появиться, пока шёл уже безнадёжный запрос.
-            _askAt = DateTime.UtcNow + (!isAnswered && _isNetworkNew ? NetworkDelay : Period);
+            feed.AskAt = DateTime.UtcNow + (!isAnswered && feed.IsNetworkNew ? NetworkDelay : Period);
         }
-        bool isChanged = IsLoaded != wasLoaded || feed.Trouble != _trouble || feed.File != before; // новый файл мог измениться и в тех днях, которых в списке ближайших нет
-        _trouble = feed.Trouble;
-        Publish(isChanged);
+        Publish(feed.IsLoaded != wasLoaded || (feed.File, feed.Trouble) != before); // новый файл мог измениться и в тех днях, которых в списке ближайших нет
     }
 
     /// <summary>Собирает общий список из своих событий и чужих.</summary>
@@ -244,10 +256,11 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     {
         var now = WindowsLook.Now;
         // Чужие посчитаны до ответа сервера, а ждать его, бывает, приходится две минуты.
-        var foreign = (_feed?.Events ?? []).Where(item => CalendarFile.LeavesAt(item) > now);
+        var foreign = _feeds.Values.SelectMany(feed => feed.Events).Where(item => CalendarFile.LeavesAt(item) > now);
         var events = CalendarFile.Nearest(_own.Upcoming(now - Reminders.OwnLate, CalendarFile.LastDay(now)).Concat(foreign));
-        isChanged |= !events.SequenceEqual(Events);
-        Events = events;
+        List<CalendarEvent> overdue = [.. _feeds.Values.SelectMany(feed => feed.Overdue).OrderByDescending(task => task.Start)];
+        isChanged |= !events.SequenceEqual(Events) || !overdue.SequenceEqual(Overdue);
+        (Events, Overdue) = (events, overdue);
         Schedule();
         if (isChanged) Changed?.Invoke();
     }
@@ -258,7 +271,7 @@ internal sealed class CalendarService : ICalendarService, IDisposable
     /// <summary>Заводит таймер на ближайшее: новый запрос, уход события из списка, полночь, когда становится виден ещё один день, или повтор неудавшейся записи.</summary>
     unsafe void Schedule()
     {
-        if (_feed is null && _own.Items.Count == 0 && IsSaved)
+        if (_feeds.Count == 0 && _own.Items.Count == 0 && IsSaved)
         {
             PInvoke.SetThreadpoolTimer(_timer, (FILETIME*)null, 0, 0);
             return;
@@ -268,7 +281,8 @@ internal sealed class CalendarService : ICalendarService, IDisposable
         foreach (var item in Events)
             if (LeavesAt(item) is var end && end < next) next = end;
         var due = DateTime.UtcNow + (next - now);
-        if (_feed is { IsBusy: false } && _askAt < due) due = _askAt; // начатый запрос заведёт таймер сам, когда закончится
+        foreach (var feed in _feeds.Values)
+            if (!feed.IsBusy && feed.AskAt < due) due = feed.AskAt; // начатый запрос заведёт таймер сам, когда закончится
         if (!IsSaved && DateTime.UtcNow + WriteDelay is var retry && retry < due) due = retry;
 
         // Срок абсолютный: время сна в него входит, и если он прошёл, пока компьютер спал, таймер сработает сразу после пробуждения.
@@ -278,9 +292,11 @@ internal sealed class CalendarService : ICalendarService, IDisposable
 
     void NetworkChanged()
     {
-        _isNetworkNew = true;
-        if (_feed is null || _trouble == Trouble.None) return;
-        _askAt = DateTime.UtcNow + NetworkDelay;
+        foreach (var feed in _feeds.Values)
+        {
+            feed.IsNetworkNew = true;
+            if (feed.Trouble != Trouble.None) feed.AskAt = DateTime.UtcNow + NetworkDelay;
+        }
         Schedule();
     }
 
@@ -293,28 +309,38 @@ internal sealed class CalendarService : ICalendarService, IDisposable
         s_instance?._ui.Post(static _ => s_instance?.NetworkChanged(), null);
 
     /// <summary>
-    /// Подключённый календарь. Поля меняет только фоновое чтение, а оно у каждого календаря одно; <see cref="IsBusy"/> принадлежит потоку интерфейса.
-    /// <see cref="File"/> спрашивают и другие потоки: заменяется он только целиком.
+    /// То, что подключено по одной ссылке. Прочитанное меняет только фоновое чтение, а оно у каждой ссылки одно; когда спрашивать, решает поток интерфейса.
+    /// <see cref="File"/> спрашивают и другие потоки: заменяется он только целиком, как и списки.
     /// </summary>
     sealed class Feed
     {
         string? _tag, _modified;
         volatile CalendarFile? _file;
 
-        public CalendarFile? File => _file;
+        // Поток интерфейса. Время здесь всемирное.
         public bool IsBusy { get; set; }
+        /// <summary>Пока шло чтение, сеть изменилась.</summary>
+        public bool IsNetworkNew { get; set; }
+        /// <summary>Когда спросить снова; у только что подключённого — сразу.</summary>
+        public DateTime AskAt { get; set; }
+        public DateTime AnsweredAt { get; set; }
+        public bool IsLoaded => AnsweredAt != default;
+
+        public CalendarFile? File => _file;
         public byte[]? Secret { get; init; }
         /// <summary>null, пока ссылка не расшифрована и если расшифровать её не вышло.</summary>
         public Uri? Link { get; set; }
         public Trouble Trouble { get; private set; }
         public List<CalendarEvent> Events { get; private set; } = [];
+        public List<CalendarEvent> Overdue { get; private set; } = [];
 
         public void Read(bool isAsking)
         {
             Link ??= Services.Secret.Unprotect(Secret!) is { } link ? ParseLink(Encoding.UTF8.GetString(link)) : null;
             if (Link is null) return;
             if (isAsking) Trouble = Ask(Link);
-            Events = _file?.Events(WindowsLook.Now) ?? [];
+            var now = WindowsLook.Now;
+            (Events, Overdue) = (_file?.Events(now) ?? [], _file?.Overdue(now) ?? []);
         }
 
         Trouble Ask(Uri link)

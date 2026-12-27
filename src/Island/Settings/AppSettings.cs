@@ -152,12 +152,9 @@ internal sealed class AppSettings
         set => Write(Key, nameof(MoveFolders), value.Length > 0 ? value : null);
     }
 
-    /// <summary>Ссылка на календарь. Она открывает его любому, поэтому хранится зашифрованной; шифрует служба календаря.</summary>
-    public byte[]? Calendar
-    {
-        get => Read(Key, nameof(Calendar)) as byte[];
-        set => Write(Key, nameof(Calendar), value);
-    }
+    /// <summary>Ссылка на календарь или на задачи. Она открывает их любому, поэтому хранится зашифрованной; шифрует служба календаря.</summary>
+    public byte[]? GetLink(CalendarLink link) => Read(Key, $"{link}") as byte[];
+    public void SetLink(CalendarLink link, byte[]? secret) => Write(Key, $"{link}", secret);
 
     public bool ShowHolidays
     {
