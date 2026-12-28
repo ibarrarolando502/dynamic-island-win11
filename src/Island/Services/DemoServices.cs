@@ -114,6 +114,9 @@ static class DemoServices
         return pixels;
     }
 
+    /// <summary>Картинка учётной записи для показа.</summary>
+    public static Picture CreateFace() => PaintFace(new(0.62f, 0.6f, 0.86f), new(0.2f, 0.13f, 0.12f), new(0.98f, 0.82f, 0.72f), new(0.24f, 0.33f, 0.6f), 96);
+
     /// <summary>Человек по плечи на цветном фоне.</summary>
     static Picture PaintFace(Vector3 back, Vector3 hair, Vector3 skin, Vector3 shirt, int size)
     {
@@ -139,6 +142,7 @@ static class DemoServices
         public float Level { get; private set; } = 0.4f;
         public bool IsMuted { get; private set; }
         public event Action? Changed;
+        public event Action? DeviceChanged { add { } remove { } }
 
         public void SetLevel(float level)
         {

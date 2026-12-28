@@ -116,6 +116,7 @@ sealed unsafe class TrayIcon : IDisposable
         else if (message == Signals.Message) tray.Signaled?.Invoke((Signal)w.Value);
         else if (message == tray._taskbarCreated)
         {
+            if (Dock.TrayHost.IsAnnouncement(w)) return default; // это своя панель просит программы показать значки заново, а проводник не перезапускался
             tray.AddIcon();
             tray.ExplorerRestarted?.Invoke();
         }

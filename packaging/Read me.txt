@@ -44,4 +44,5 @@ Updates: once a day the island asks GitHub for a new version, downloads it and i
 Your calendar and tasks, if you gave the island links to them.
 When you turn HTML into PDF, an invisible browser loads what the page itself refers to.
 Clicking a favorite track opens a YouTube search in the browser.
+The "search the web" row in the search of the island's taskbar (BETA) opens Google in the browser with what you typed.
 Nothing else.

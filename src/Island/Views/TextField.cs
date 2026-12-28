@@ -86,6 +86,10 @@ sealed class TextField : Control
     /// <summary>Клавиатура у этой строки.</summary>
     public bool IsTyping { get; private set; }
 
+    /// <summary>Вместо букв точки: в строке пароль. Скопировать его тогда тоже нельзя.</summary>
+    public bool IsSecret { get; set; }
+    string Shown => IsSecret ? new('\u25CF', _editor.Text.Length) : _editor.Text;
+
     /// <summary>Берёт клавиатуру или возвращает её.</summary>
     public void SetTyping(bool isTyping)
     {
@@ -121,7 +125,7 @@ sealed class TextField : Control
 
     void Copy(bool isCut)
     {
-        if (_editor.Selected is not { Length: > 0 } text) return;
+        if (IsSecret || _editor.Selected is not { Length: > 0 } text) return;
         if (_copy(text) && isCut) _editor.Insert("");
     }
 
@@ -135,6 +139,9 @@ sealed class TextField : Control
 
     // ---- Мышь ----
 
+    /// <summary>Чем написана подсказка: на стекле панели задач серое не прочесть.</summary>
+    public Windows.UI.Color HintColor { get; init; } = Palette.Quiet;
+
     void Recolor() => _painter.Compositor.Recolor(_background, IsTyping ? Palette.FillLit : Palette.Fill, 120);
 
     public override void Press(Vector2 point)
@@ -144,7 +151,8 @@ sealed class TextField : Control
         double now = Clock.Now;
         bool isDouble = MathF.Abs(point.X - _clicked.X) < Tremble && now - _clicked.At < PanelView.DoubleClickTime;
         (_clicked, _isDragging) = ((point.X, now), false);
-        if (isDouble) _editor.SelectWord(position);
+        if (isDouble && IsSecret) _editor.SelectAll(); // где в пароле слова, знать не положено
+        else if (isDouble) _editor.SelectWord(position);
         else _editor.MoveTo(position, Keyboard.IsDown(VIRTUAL_KEY.VK_SHIFT));
     }
 
@@ -156,7 +164,7 @@ sealed class TextField : Control
 
     int PositionAt(Vector2 point)
     {
-        using var layout = Layout(_editor.Text);
+        using var layout = Layout(Shown);
         return layout.PositionAt(point.X - Position.X - _textLeft + _scroll);
     }
 
@@ -169,7 +177,7 @@ sealed class TextField : Control
     /// <returns>Когда курсору пора мигнуть.</returns>
     public double Update(double now, string placeholder, IReadOnlyList<(int From, int To)> marks)
     {
-        var look = new Look(_editor.Text, _editor.Caret, _editor.Anchor, IsTyping, placeholder, marks);
+        var look = new Look(Shown, _editor.Caret, _editor.Anchor, IsTyping, placeholder, marks);
         if (look != _look)
         {
             if (IsTyping != _look.IsTyping) Recolor();
@@ -181,7 +189,7 @@ sealed class TextField : Control
             Stretch(look.Text.Length > 0 ? end : _painter.Measure(placeholder, TextStyle.Body) + 3);
             _painter.Paint(_surface, context => Paint(context, layout));
             _caret.Offset = new(_painter.Align(new(_textLeft + caret - _scroll, (Size.Y - CaretHeight) / 2)), 0);
-            _icon?.Set(_glyph!, IsTyping ? Palette.Ink : Palette.Quiet);
+            _icon?.Set(_glyph!, IsTyping ? Palette.Ink : HintColor);
         }
         bool hasCaret = IsTyping && look.Caret == look.Anchor;
         int blink = (int)((now - _changedAt + 0.001) / BlinkTime);
@@ -203,7 +211,7 @@ sealed class TextField : Control
         if (_look.Text.Length == 0)
         {
             using var hint = _painter.Layout(_look.Placeholder, TextStyle.Body, _room, TextAlignment.Left);
-            context.DrawText(hint, new(Margin + 3, 0), Palette.Quiet.ToVector()); // чуть дальше курсора, иначе он закрыл бы первую букву
+            context.DrawText(hint, new(Margin + 3, 0), HintColor.ToVector()); // чуть дальше курсора, иначе он закрыл бы первую букву
             return;
         }
         var mark = Palette.Red.ToVector() with { W = 0.3f };

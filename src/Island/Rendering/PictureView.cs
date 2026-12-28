@@ -31,6 +31,9 @@ sealed class PictureView
 
     public SpriteVisual Visual { get; }
 
+    /// <summary>Чем нарисован значок на бледном фоне: на стекле панели задач серое не прочесть.</summary>
+    public Color GlyphColor { get; init; } = Palette.Quiet;
+
     /// <param name="glyph">Значок на случай, если картинки нет.</param>
     /// <param name="badge">Маленький значок в правом нижнем углу.</param>
     public void Set(Picture? picture, string glyph, Color? background = null, Picture? badge = null)
@@ -67,6 +70,6 @@ sealed class PictureView
             _glyph = new(_painter, TextStyle.Icon(MathF.Round(_size * 0.5f)), default, new(_size), TextAlignment.Center);
             Visual.Children.InsertAtTop(_glyph.Visual);
         }
-        _glyph.Set(glyph, color.A < 255 ? Palette.Quiet : Palette.On(color));
+        _glyph.Set(glyph, color.A < 255 ? GlyphColor : Palette.On(color));
     }
 }

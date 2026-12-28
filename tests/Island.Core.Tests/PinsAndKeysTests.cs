@@ -1,0 +1,236 @@
+using Island.Core.Dock;
+
+namespace Island.Core.Tests;
+
+public class TaskbarPinsTests
+{
+    static TaskbarPin Pin(string id) => new(id, id.ToUpperInvariant(), $@"shell:AppsFolder\{id}");
+    static string Names(TaskbarPins pins) => string.Join('|', pins.Items.Select(pin => pin.Id));
+
+    [Fact]
+    public void Own_list_starts_with_that_of_Windows()
+    {
+        var pins = new TaskbarPins([], null);
+        Assert.True(pins.Meet([Pin("edge"), Pin("explorer")]));
+        Assert.Equal("edge|explorer", Names(pins));
+        Assert.False(pins.Meet([Pin("explorer"), Pin("edge")])); // переставили — это не новое
+    }
+
+    [Fact]
+    public void Only_changes_come_from_Windows_later()
+    {
+        var pins = new TaskbarPins([], null);
+        pins.Meet([Pin("edge"), Pin("explorer"), Pin("store")]);
+        Assert.True(pins.Remove("Store"));
+        Assert.True(pins.Add(Pin("steam")));
+        Assert.False(pins.Meet([Pin("edge"), Pin("explorer"), Pin("store")])); // открепили здесь, а в Windows он остался: не возвращается
+        Assert.True(pins.Meet([Pin("explorer"), Pin("store"), Pin("paint")]));
+        Assert.Equal("explorer|steam|paint", Names(pins));
+    }
+
+    [Fact]
+    public void List_survives_a_restart()
+    {
+        var pins = new TaskbarPins([], null);
+        pins.Meet([Pin("edge")]);
+        pins.Add(new("a b", "Имя\tс чертой", @"C:\Мои программы\a.exe"));
+        var again = new TaskbarPins([.. pins.Lines, "мусор", "\t\t", pins.Lines[0]], pins.Seen);
+        Assert.Equal("edge|a b", Names(again));
+        Assert.Equal("Имя с чертой", again.Items[1].Name);
+        Assert.False(again.Meet([Pin("EDGE")]));
+    }
+
+    [Fact]
+    public void Lost_answer_unpins_nothing()
+    {
+        var pins = new TaskbarPins([], null);
+        pins.Meet([Pin("edge"), Pin("explorer")]);
+        Assert.False(pins.Meet([]));
+        Assert.Equal("edge|explorer", Names(pins));
+        Assert.False(pins.Meet([Pin("edge"), Pin("explorer")]));
+    }
+
+    [Fact]
+    public void Program_without_launch_cannot_be_pinned()
+    {
+        var pins = new TaskbarPins([], null);
+        Assert.False(pins.Add(new("окно", "Окно", "")));
+        Assert.True(pins.Add(Pin("edge")));
+        Assert.False(pins.Add(Pin("Edge")));
+        Assert.False(pins.Remove("нет такой"));
+    }
+}
+
+public class WinTapTests
+{
+    const int Win = WinTap.LeftWin, Right = WinTap.RightWin, S = WinTap.S, E = 0x45, L = 0x4C;
+
+    static (string Wishes, string Eaten) Play(params (int Key, bool IsUp, uint Time, bool WasDown, bool Others)[] steps)
+    {
+        var tap = new WinTap();
+        var held = new HashSet<int>();
+        List<string> wishes = [], eaten = [];
+        foreach (var (key, isUp, time, wasDown, others) in steps)
+        {
+            var (wish, isEaten) = tap.Take(key, isUp, time, wasDown, held.Contains(Win) || held.Contains(Right), others);
+            if (wish != WinWish.None) wishes.Add($"{wish}");
+            if (isEaten) eaten.Add($"{key:X}{(isUp ? '-' : '+')}");
+            if (isUp) held.Remove(key);
+            else if (!isEaten) held.Add(key);
+        }
+        return (string.Join(' ', wishes), string.Join(' ', eaten));
+    }
+
+    [Fact]
+    public void Lone_Win_opens_Start() => Assert.Equal(("Start Start", ""), Play((Win, false, 0, false, false), (Win, true, 80, true, false), (Right, false, 900, false, false), (Right, true, 980, true, false)));
+
+    [Fact]
+    public void Held_Win_repeats_and_is_still_alone() => Assert.Equal(("Start", ""), Play((Win, false, 0, false, false), (Win, false, 500, true, false), (Win, false, 530, true, false), (Win, true, 560, true, false)));
+
+    [Theory]
+    [InlineData(E)]
+    [InlineData(L)]
+    [InlineData(0x09)]
+    public void Other_combinations_pass_untouched(int key) => Assert.Equal(("", ""), Play((Win, false, 0, false, false), (key, false, 50, false, false), (key, true, 90, true, false), (Win, true, 120, true, false)));
+
+    [Fact]
+    public void Win_with_Ctrl_or_Shift_is_not_alone() => Assert.Equal(("", ""), Play((Win, false, 0, false, true), (Win, true, 80, true, true)));
+
+    [Fact]
+    public void Both_Win_keys_open_nothing() => Assert.Equal(("", ""), Play((Win, false, 0, false, false), (Right, false, 20, false, false), (Right, true, 60, true, false), (Win, true, 90, true, false)));
+
+    [Fact]
+    public void Win_S_opens_search_once_and_hides_S() => Assert.Equal(("Search", "53+ 53+ 53-"), Play((Win, false, 0, false, false), (S, false, 60, false, false), (S, false, 560, false, false), (S, true, 600, false, false), (Win, true, 700, true, false)));
+
+    [Fact]
+    public void S_released_after_Win_is_hidden_too() => Assert.Equal(("Search", "53+ 53+ 53-"), Play((Win, false, 0, false, false), (S, false, 60, false, false), (Win, true, 100, true, false), (S, false, 560, false, false), (S, true, 600, false, false)));
+
+    [Fact]
+    public void Plain_S_and_Win_Shift_S_pass() => Assert.Equal(("", ""), Play((S, false, 0, false, false), (S, true, 40, true, false), (Win, false, 100, false, true), (S, false, 150, false, true), (S, true, 190, true, true), (Win, true, 250, true, false)));
+
+    [Fact]
+    public void Lost_release_does_not_spoil_the_next_press()
+    {
+        Assert.Equal(("Start", ""), Play((Win, false, 0, false, false), (L, false, 50, false, false), (Win, false, 60000, true, false), (Win, true, 60080, true, false)));
+        Assert.Equal(("Search", "53+"), Play((Win, false, 0, false, false), (S, false, 60, false, false), (Win, true, 90, true, false), (S, false, 9000, false, false), (S, true, 9050, true, false))); // обычная «s» через девять секунд
+    }
+
+    [Fact]
+    public void Clock_may_start_over() => Assert.Equal(("Start", ""), Play((Win, false, uint.MaxValue - 20, false, false), (Win, true, 60, true, false)));
+}
+
+public class PinnedByFileTests
+{
+    const string Steam = @"C:\Program Files (x86)\Steam\steam.exe", ByPath = @"{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}\Steam\Steam.exe", Own = "Valve.Steam.Client";
+    static readonly TaskbarPin s_link = new(ByPath, "Steam", $@"shell:AppsFolder\{ByPath}", Steam), s_window = new(Own, "Steam", Steam, Steam), s_edge = new("MSEdge", "Edge", @"shell:AppsFolder\MSEdge", @"C:\Edge\msedge.exe");
+
+    static TaskbarPins Pins(params TaskbarPin[] items)
+    {
+        var pins = new TaskbarPins([], null);
+        foreach (var pin in items) Assert.True(pins.Add(pin));
+        return pins;
+    }
+
+    [Fact]
+    public void Window_with_an_own_name_belongs_to_the_pinned_program()
+    {
+        var pins = Pins(s_link);
+        Assert.Equal(ByPath, pins.Learn(Own, @"c:\program files (x86)\steam\STEAM.EXE", [Own]));
+        Assert.Null(pins.Learn(Own, Steam, [Own])); // второй раз узнавать нечего
+        Assert.Equal((Own, Own, null), (pins.ShownOf(ByPath), pins.ShownOf(Own), pins.ShownOf("MSEdge"))); // окошко запуска зовут по файлу, но значок у них общий
+        var again = Assert.Single(new TaskbarPins(pins.Lines, null).Items);
+        Assert.Equal((ByPath, Own, Own), (again.Id, again.Alias, again.Shown));
+    }
+
+    [Fact]
+    public void Program_with_an_own_name_is_not_mixed_up_with_its_neighbours()
+    {
+        var pins = Pins(s_edge);
+        Assert.Null(pins.Learn("MSEdge.App", s_edge.File, [])); // страница, установленная как программа, — тот же файл, но не сам Edge
+        Assert.Null(pins.Learn("matplotlib", "", [])); // чем её запускать, окно не сказало
+        Assert.Equal("MSEdge", Assert.Single(pins.Items).Shown);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Known_by_two_names_it_is_pinned_once(bool isLinkFirst)
+    {
+        var pins = Pins(isLinkFirst ? s_link : s_window);
+        Assert.True(pins.Add(isLinkFirst ? s_window : s_link)); // узнали второе имя
+        Assert.False(pins.Add(s_link));
+        Assert.False(pins.Add(s_window));
+        var its = Assert.Single(pins.Items);
+        Assert.Equal((ByPath, Own), (its.Id, its.Shown));
+        Assert.True(pins.Remove(isLinkFirst ? ByPath : Own));
+        Assert.Empty(pins.Items);
+    }
+
+    [Fact]
+    public void Shortcut_with_arguments_is_another_program()
+    {
+        const string cmd = @"C:\Windows\System32\cmd.exe";
+        var pins = Pins(new TaskbarPin("Microsoft.AutoGenerated.{1}", "Node.js command prompt", "a.lnk")); // файл такому не записывают
+        Assert.True(pins.Add(new(@"{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\cmd.exe", "Командная строка", "b", cmd)));
+        Assert.Equal(2, pins.Items.Count);
+    }
+
+    [Fact]
+    public void Unpinned_in_windows_it_leaves_here_under_either_name()
+    {
+        var pins = new TaskbarPins([], null);
+        Assert.True(pins.Meet([s_edge, s_link]));
+        pins.Learn(Own, Steam, []);
+        Assert.True(pins.Meet([s_edge]));
+        Assert.Equal("MSEdge", Assert.Single(pins.Items).Id);
+        Assert.True(pins.Meet([s_edge, s_link])); // закрепили снова
+        Assert.Equal(2, pins.Items.Count);
+    }
+
+    [Fact]
+    public void Name_does_not_jump_between_two_open_windows()
+    {
+        var pins = Pins(s_link);
+        pins.Learn(Own, Steam, [Own, "Valve.Steam.Other"]);
+        Assert.Null(pins.Learn("Valve.Steam.Other", Steam, [Own, "Valve.Steam.Other"]));
+        Assert.Equal(Own, pins.Learn("Valve.Steam.Other", Steam, ["Valve.Steam.Other"])); // а в новом выпуске программа могла назвать себя иначе
+        Assert.Equal("Valve.Steam.Other", pins.ShownOf(ByPath));
+    }
+
+    [Fact]
+    public void Pinned_again_by_its_window_it_still_leaves_with_windows()
+    {
+        var pins = new TaskbarPins([], null);
+        pins.Meet([s_edge, s_link]);
+        pins.Remove(ByPath);
+        Assert.False(pins.Meet([s_edge, s_link])); // открепили здесь, и сама она не вернётся
+        pins.Add(s_window);
+        Assert.True(pins.Meet([s_edge, s_link])); // узнали второе имя
+        Assert.Equal(2, pins.Items.Count);
+        Assert.False(pins.Meet([s_edge, s_link]));
+        Assert.True(pins.Meet([s_edge]));
+        Assert.Equal("MSEdge", Assert.Single(pins.Items).Id);
+    }
+
+    [Fact]
+    public void Another_name_in_windows_is_not_unpinning()
+    {
+        var pins = new TaskbarPins([], null);
+        pins.Meet([s_link, s_edge]);
+        Assert.True(pins.Meet([s_window, s_edge]));
+        Assert.Equal([Own, "MSEdge"], pins.Items.Select(pin => pin.Shown)); // и место прежнее
+        Assert.True(pins.Meet([s_edge]));
+        Assert.Single(pins.Items);
+    }
+
+    [Theory]
+    [InlineData(ByPath, true)]
+    [InlineData(@"D:\Tools\x.exe", true)]
+    [InlineData("MSEdge", false)]
+    [InlineData("Microsoft.WindowsTerminal_8wekyb3d8bbwe!App", false)]
+    [InlineData("Microsoft.AutoGenerated.{A49227EA-5AF0-D494-A3F1-0918A278ED71}", false)]
+    public void Name_made_of_a_path_is_known(string id, bool isByPath) => Assert.Equal(isByPath, TaskbarPins.IsByPath(id));
+
+    [Fact]
+    public void Older_lines_without_a_file_are_still_read() => Assert.Equal("", Assert.Single(new TaskbarPins(["edge\tEdge\tshell:AppsFolder\\MSEdge"], null).Items).File);
+}

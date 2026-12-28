@@ -1,4 +1,5 @@
 using System.Numerics;
+using Island.Interop;
 using Island.Rendering;
 using Island.Views;
 using Windows.UI;
@@ -59,13 +60,17 @@ sealed class Row : Control
 {
     /// <summary>Поле внутри строки.</summary>
     public const float Inset = 16;
-    const float TitleHeight = 20, NoteHeight = 18;
+    const float TitleHeight = 20, NoteHeight = 18, TagHeight = 18, TagSide = 6, TagRadius = 5, TagGap = 8;
 
     readonly Painter _painter;
     readonly ContainerVisual _container;
     readonly CompositionColorBrush _light;
     readonly TextLabel _title, _note;
     readonly Action? _act;
+    SpriteVisual? _tag;
+    CompositionDrawingSurface? _tagSurface;
+    string _name = "", _word = "";
+    float _top;
     bool _isOver, _isMarked, _isLit;
 
     /// <param name="position">Угол в координатах страницы: по ним строку находит мышь.</param>
@@ -114,6 +119,34 @@ sealed class Row : Control
         _note.Place(new(Inset, top + TitleHeight));
         _title.Set(title, Palette.Ink);
         _note.Set(note, noteColor ?? Tones.Quiet);
+        (_name, _top) = (title, top);
+        PlaceTag();
+    }
+
+    /// <summary>Ставит сразу за названием слово на плашке, такой же, как у клавиш: «BETA».</summary>
+    public void Tag(string word)
+    {
+        _word = word;
+        var size = new Vector2(MathF.Round((_painter.Measure(word, TextStyle.Small) + 2 * TagSide) * _painter.Scale), MathF.Round(TagHeight * _painter.Scale)); // края по целым пикселям
+        _painter.SetSurface(_tag = _painter.CreateSprite(null, default, default), _tagSurface = _painter.CreateSurface(size, scale: 1));
+        Put(_tag);
+        PlaceTag();
+        PaintTag();
+    }
+
+    void PlaceTag()
+    {
+        if (_tag is not null) _tag.Offset = new(_painter.Align(new(Inset + _painter.Measure(_name, TextStyle.Body) + TagGap, _top + (TitleHeight - TagHeight) / 2)), 0);
+    }
+
+    void PaintTag()
+    {
+        if (_tag is null) return;
+        _painter.Paint(_tagSurface!, context =>
+        {
+            context.FillRoundedRectangle(Vector2.Zero, _tag.Size, TagRadius, (_isLit ? Tones.CapLit : Tones.Cap).ToVector());
+            _painter.Write(context, _word, TextStyle.Small, Vector2.Zero, _tag.Size, Palette.Soft);
+        });
     }
 
     public override void Hover(bool isOver)
@@ -128,6 +161,7 @@ sealed class Row : Control
         if (isLit == _isLit) return;
         _isLit = isLit;
         _painter.Compositor.Recolor(_light, isLit ? Tones.GroupLit : Tones.Group, 120);
+        PaintTag();
         LitChanged?.Invoke(isLit);
     }
 

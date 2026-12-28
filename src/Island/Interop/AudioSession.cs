@@ -13,9 +13,11 @@ sealed unsafe class AudioSession : IDisposable
 
     nint _volume;
 
-    AudioSession(nint volume, uint process, bool isSounding, bool isOnMain) => (_volume, Process, IsSounding, IsOnMain) = (volume, process, isSounding, isOnMain);
+    AudioSession(nint volume, uint process, bool isSystem, bool isSounding, bool isOnMain) => (_volume, Process, IsSystem, IsSounding, IsOnMain) = (volume, process, isSystem, isSounding, isOnMain);
 
     public uint Process { get; }
+    /// <summary>Звуки самой Windows: звонок уведомления, щелчок окна с вопросом.</summary>
+    public bool IsSystem { get; }
     public bool IsSounding { get; }
     /// <summary>На основном устройстве.</summary>
     public bool IsOnMain { get; }
@@ -45,8 +47,9 @@ sealed unsafe class AudioSession : IDisposable
 
     public void Dispose() => RawCom.Release(ref _volume);
 
-    /// <summary>Все программы, у которых сейчас есть звук, на всех устройствах. Системных звуков здесь нет, и самого острова тоже: ради визуализатора он слушает устройство, и в микшере стоит среди звучащих.</summary>
-    public static List<AudioSession> All()
+    /// <summary>Все программы, у которых сейчас есть звук, на всех устройствах. Самого острова здесь нет: ради визуализатора он слушает устройство, и в микшере стоит среди звучащих.</summary>
+    /// <param name="withSystem">И системные звуки.</param>
+    public static List<AudioSession> All(bool withSystem = false)
     {
         const uint active = 1;
         var all = new List<AudioSession>();
@@ -63,7 +66,7 @@ sealed unsafe class AudioSession : IDisposable
             for (uint i = 0; i < count; i++)
             {
                 if (devices.Item(i, out var device) < 0 || device is null) continue;
-                Add(all, device, device.Id == main);
+                Add(all, device, device.Id == main, withSystem);
                 CoreAudio.Release(device);
             }
             CoreAudio.Release(devices);
@@ -72,7 +75,7 @@ sealed unsafe class AudioSession : IDisposable
         return all;
     }
 
-    static void Add(List<AudioSession> all, IMMDevice device, bool isOnMain)
+    static void Add(List<AudioSession> all, IMMDevice device, bool isOnMain, bool withSystem)
     {
         var type = new Guid("77AA99A0-1BD6-484F-8BC7-2C654C9A9B6F"); // IAudioSessionManager2
         if (device.Activate(type, (uint)CLSCTX.CLSCTX_INPROC_SERVER, 0, out nint manager) < 0 || manager == 0) return;
@@ -93,7 +96,8 @@ sealed unsafe class AudioSession : IDisposable
                     ((delegate* unmanaged<nint, int*, int>)RawCom.Table(control)[3])(control, &state);
                     ((delegate* unmanaged<nint, uint*, int>)RawCom.Table(control)[14])(control, &process);
                     bool isSystem = ((delegate* unmanaged<nint, int>)RawCom.Table(control)[15])(control) == 0;
-                    if (!isSystem && process != 0 && process != Environment.ProcessId && state != expired && Marshal.QueryInterface(session, in s_volume, out nint volume) >= 0) all.Add(new(volume, process, state == sounding, isOnMain));
+                    bool isWanted = isSystem ? withSystem : process != 0 && process != Environment.ProcessId;
+                    if (isWanted && state != expired && Marshal.QueryInterface(session, in s_volume, out nint volume) >= 0) all.Add(new(volume, process, isSystem, state == sounding, isOnMain));
                     RawCom.Release(ref control);
                 }
                 RawCom.Release(ref session);

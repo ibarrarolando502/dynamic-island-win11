@@ -25,7 +25,7 @@ abstract class Control(Vector2 position, Vector2 size)
     public double ShownAt { get; private set; } = double.NegativeInfinity;
 
     /// <summary>Подпись, которую раздел показывает, пока курсор над элементом.</summary>
-    public string Hint { get; protected set; } = "";
+    public string Hint { get; set; } = "";
 
     public abstract Visual Visual { get; }
 
@@ -37,6 +37,9 @@ abstract class Control(Vector2 position, Vector2 size)
         var (min, max) = (Position - Padding, Position + Size + Padding);
         return IsVisible && point.X >= min.X && point.X < max.X && point.Y >= min.Y && point.Y < max.Y;
     }
+
+    /// <summary>Элемент переехал вместе с тем, на чём лежит: картинку двигают без него, а мышь должна искать его на новом месте.</summary>
+    public void Shift(float down) => Position += new Vector2(0, down);
 
     /// <param name="isBeside">Появляется он рядом с курсором, а не под ним, см. <see cref="Section.Show"/>.</param>
     public void Show(bool visible, bool isBeside = false)

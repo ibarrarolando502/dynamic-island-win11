@@ -180,6 +180,7 @@ static class Installer
     public static void Uninstall(bool withData)
     {
         CloseIsland();
+        Dock.SystemTaskbar.RestoreForGood();
         new AppSettings().SetStartup(null);
         PutLink(Environment.SpecialFolder.Programs, isWanted: false);
         PutLink(Environment.SpecialFolder.DesktopDirectory, isWanted: false);

@@ -1,8 +1,10 @@
+using Island.Interop;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.Security;
 using Windows.Win32.System.Threading;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
+using Windows.Win32.UI.WindowsAndMessaging;
 
 namespace Island.Shell;
 
@@ -30,10 +32,29 @@ static unsafe class Keyboard
         }
     }
 
+    /// <summary>Сколько раз и через сколько миллисекунд проверять, сменилось ли активное окно. Обычно хватает долей миллисекунды, а занятую программу дольше ждать незачем.</summary>
+    const int Tries = 10, Step = 10;
+
+    /// <summary>Активное окно. Пока одно сменяет другое, его нет вовсе, и этот миг стоит переждать.</summary>
+    /// <returns>Пустое, если новое окно так и не отозвалось.</returns>
+    public static HWND WaitForActive()
+    {
+        var window = PInvoke.GetForegroundWindow();
+        for (int i = 0; i < Tries && window.IsNull; i++)
+        {
+            Thread.Sleep(Step);
+            window = PInvoke.GetForegroundWindow();
+        }
+        return window;
+    }
+
     /// <summary>Нажимает сочетание клавиш Windows за пользователя: системное меню открывается в точности таким же, как с клавиатуры.</summary>
     /// <returns>false, если нажатие не дошло бы: активна программа с правами администратора, и Windows молча его отбросит.</returns>
     public static bool Press(params ReadOnlySpan<VIRTUAL_KEY> keys)
     {
+        // Окно, которое только что сделали активным, клавиатуру получает чуть погодя, а нажатия уже достались бы его программе: с правами администратора она их отбрасывает, а раскладка сменилась бы у прежней.
+        var info = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
+        for (int i = 0; i < Tries && PInvoke.GetGUIThreadInfo(0, ref info) && info.hwndFocus.IsNull; i++) Thread.Sleep(Step);
         if (!Environment.IsPrivilegedProcess && IsForegroundElevated()) return false;
         int count = 2 * keys.Length;
         var inputs = stackalloc INPUT[count];
@@ -54,8 +75,8 @@ static unsafe class Keyboard
 
     static bool IsForegroundElevated()
     {
-        uint id;
-        PInvoke.GetWindowThreadProcessId(PInvoke.GetForegroundWindow(), &id);
+        uint id = WindowOwner.ProcessOf(PInvoke.GetForegroundWindow());
+        if (id == 0) return false; // активного окна так и не дождались
         var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, id);
         HANDLE token;
         TOKEN_ELEVATION elevation = default;

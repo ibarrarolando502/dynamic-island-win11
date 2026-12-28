@@ -9,6 +9,7 @@ public enum IslandAction
     ToggleIsland,
     Notifications,
     Favorites,
+    Taskbar,
 }
 
 public enum ActionGroup { Cards, Music, Levels, Island }
@@ -42,6 +43,7 @@ public sealed record ActionInfo(IslandAction Action, ActionGroup Group, string R
         new(IslandAction.BrightnessUp, ActionGroup.Levels, "Ярче", "Brighter", new(Usual, 0x21)),
         new(IslandAction.BrightnessDown, ActionGroup.Levels, "Темнее", "Dimmer", new(Usual, 0x22)),
         new(IslandAction.ToggleIsland, ActionGroup.Island, "Спрятать или показать остров", "Hide or show the island", new(Usual, 'H')),
+        new(IslandAction.Taskbar, ActionGroup.Island, "Своя панель задач или панель Windows", "Island taskbar or the Windows one", null), // само сочетание не занимает ничего: случайное нажатие сменило бы всю панель
     ];
 
     public static string NameOf(ActionGroup group) => group switch

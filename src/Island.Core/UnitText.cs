@@ -18,6 +18,15 @@ public static class UnitText
         return $"{Number(value, unit > 0 && value < 9.95 ? 1 : 0)} {UnitOf(unit)}{L("/с", "/s")}";
     }
 
+    /// <summary>840 КБ, 1,2 МБ, 112 МБ. Меньше килобайта не бывает: проводник считает так же.</summary>
+    public static string Bytes(long bytes)
+    {
+        double value = Math.Max(1, bytes / 1024d);
+        int unit = 0;
+        for (; value >= 999.5 && unit < Gigabyte; unit++) value /= 1024;
+        return $"{Number(value, unit > 0 && value < 9.95 ? 1 : 0)} {UnitOf(unit)}";
+    }
+
     /// <summary>12,4 ГБ. Для полного объёма памяти дроби не нужны: Windows не считает того, что забрало себе оборудование.</summary>
     public static string Gigabytes(ulong bytes, bool isRound = false) => $"{Number(bytes / (double)(1L << 30), isRound ? 0 : 1)} {UnitOf(Gigabyte)}";
 

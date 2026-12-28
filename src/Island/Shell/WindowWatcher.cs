@@ -12,7 +12,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Island.Shell;
 
 /// <summary>
-/// Следит, что под островом: программа во весь экран или окно, которое он загородил бы. Работает по событиям системы, а в затишье его ещё раз спрашивает App.
+/// Следит, что под островом или под панелью задач: программа во весь экран или окно, которое они загородили бы. Работает по событиям системы, а в затишье его ещё раз спрашивает App.
 /// Создаётся и освобождается в потоке интерфейса: события приходят через его очередь сообщений, поэтому блокировок здесь нет.
 /// </summary>
 internal sealed unsafe class WindowWatcher : IDisposable
@@ -22,9 +22,10 @@ internal sealed unsafe class WindowWatcher : IDisposable
     /// <summary>Столько секунд место под островом должно пустовать, чтобы считаться свободным: между двумя окнами, которые сменяют друг друга, он не должен мелькать.</summary>
     const double FreeDelay = 0.25;
 
-    // Системные обработчики не принимают свой параметр, поэтому экземпляр один на приложение.
-    static WindowWatcher? s_instance;
+    // Системные обработчики не принимают свой параметр, поэтому, чьё это событие, узнаётся по самой подписке: у острова и у каждой панели они свои.
+    static readonly List<WindowWatcher> s_all = [];
 
+    readonly bool _onlyFilling;
     readonly HWINEVENTHOOK _foregroundHook;
     ThreadHooks _foregroundThread, _fullscreenThread, _coverThread;
     HWND _foreground;
@@ -36,17 +37,25 @@ internal sealed unsafe class WindowWatcher : IDisposable
     nint _monitor;
     Rectangle _place;
 
-    public WindowWatcher()
+    /// <param name="onlyFilling">Важны только окна, которые занимают экран целиком или прижаты к его краям. Обычное окно, часть которого оказалась на этом месте, панель не прячет: так ведёт себя и панель Windows.</param>
+    public WindowWatcher(bool onlyFilling = false)
     {
-        s_instance = this;
+        _onlyFilling = onlyFilling;
+        s_all.Add(this);
         _foregroundHook = Hook(PInvoke.EVENT_SYSTEM_FOREGROUND, PInvoke.EVENT_SYSTEM_FOREGROUND, 0);
     }
 
     /// <summary>Экран острова закрыт полноэкранной программой.</summary>
     public bool IsFullscreen { get; private set; }
+    /// <summary>Её окно.</summary>
+    public nint Fullscreen => _fullscreen;
     /// <summary>На месте острова лежит окно.</summary>
     public bool IsCovered { get; private set; }
+    /// <summary>На нём лежит хоть какое-то окно, даже если важны не все.</summary>
+    public bool IsTouched { get; private set; }
     public event Action? Changed;
+    /// <summary>Окна проверены заново, даже если под самим местом всё по-прежнему.</summary>
+    public event Action? Checked;
     /// <summary>Приходит после каждой смены активного окна, когда остальное уже пересчитано.</summary>
     public event Action? ForegroundChanged;
 
@@ -77,15 +86,17 @@ internal sealed unsafe class WindowWatcher : IDisposable
         else if (_fullscreen == _foreground || IsOnMonitor(_foreground) || !CoversMonitor(_fullscreen)) _fullscreen = default;
 
         var before = _cover;
-        _cover = FindCover();
+        _cover = FindCover(out bool isTouched, out bool isFull);
+        if (isFull) _fullscreen = _cover; // с ним сейчас не работают, но экран занят им: фильм на соседнем мониторе
         WatchThreads();
         if (!_cover.IsNull || !before.IsNull) _coveredAt = Clock.Now; // и до той проверки, которая впервые застала место пустым
         var (isFullscreen, isCovered) = (!_fullscreen.IsNull, Clock.Now - _coveredAt < FreeDelay);
         // На поток нового окна подписка началась только что, и сдвинуться оно могло мигом раньше; а освободившееся место нужно проверить ещё раз.
         if (_cover != before || (isCovered && _cover.IsNull)) UpdateSoon();
 
-        if (isFullscreen == IsFullscreen && isCovered == IsCovered) return;
-        (IsFullscreen, IsCovered) = (isFullscreen, isCovered);
+        Checked?.Invoke();
+        if (isFullscreen == IsFullscreen && isCovered == IsCovered && isTouched == IsTouched) return;
+        (IsFullscreen, IsCovered, IsTouched) = (isFullscreen, isCovered, isTouched);
         Changed?.Invoke();
     }
 
@@ -113,29 +124,50 @@ internal sealed unsafe class WindowWatcher : IDisposable
             && !IsCloaked(window);
     }
 
-    HWND FindCover()
+    struct Search
     {
-        if (_place.IsEmpty) return default;
-        var search = (Place: _place, Found: default(HWND));
-        PInvoke.EnumWindows(&OnWindow, (nint)(&search));
+        public Rectangle Place;
+        public Rectangle Monitor;
+        public bool OnlyFilling, IsTouched, IsFull;
+        public HWND Found;
+    }
+
+    HWND FindCover(out bool isTouched, out bool isFull)
+    {
+        var search = new Search { Place = _place, OnlyFilling = _onlyFilling };
+        var monitor = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+        if (_onlyFilling && PInvoke.GetMonitorInfo((HMONITOR)_monitor, &monitor)) search.Monitor = ToRectangle(monitor.rcMonitor);
+        if (!_place.IsEmpty) PInvoke.EnumWindows(&OnWindow, (nint)(&search));
+        (isTouched, isFull) = (search.IsTouched, search.IsFull);
         return search.Found;
+    }
+
+    /// <summary>Лежит ли на этом месте экрана чьё-нибудь окно, а не одни обои.</summary>
+    public static bool IsWindowUnder(Rectangle place)
+    {
+        var search = new Search { Place = place };
+        PInvoke.EnumWindows(&OnWindow, (nint)(&search));
+        return search.IsTouched;
     }
 
     /// <summary>Окна идут сверху вниз; false останавливает поиск.</summary>
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static BOOL OnWindow(HWND window, LPARAM parameter)
     {
-        var search = ((Rectangle Place, HWND Found)*)parameter.Value;
+        var search = (Search*)parameter.Value;
         RECT rect;
         if (!PInvoke.IsWindowVisible(window) || PInvoke.IsIconic(window)
             || !PInvoke.GetWindowRect(window, &rect) || !ToRectangle(rect).IntersectsWith(search->Place)) return true;
         string className = ClassName(window);
         if (FullscreenRule.IsDesktop(className)) return false;
         if (!FullscreenRule.IsWorkWindow(ExStyle(window), className) || IsCloaked(window) || IsOverlay(window)) return true;
+        bool isFull = search->OnlyFilling && FullscreenRule.IsFullscreen(ToRectangle(rect), search->Monitor, (uint)PInvoke.GetWindowLong(window, WINDOW_LONG_PTR_INDEX.GWL_STYLE), ExStyle(window), PInvoke.IsZoomed(window), className);
         // У развёрнутого окна есть невидимая рамка: она на 8 пикселей залезает на то, с чем окно только граничит.
         if (PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_EXTENDED_FRAME_BOUNDS, &rect, (uint)sizeof(RECT)).Succeeded
             && !ToRectangle(rect).IntersectsWith(search->Place)) return true;
-        search->Found = window;
+        search->IsTouched = true;
+        if (search->OnlyFilling && !isFull && !PInvoke.IsZoomed(window) && !PInvoke.IsWindowArranged(window)) return true;
+        (search->Found, search->IsFull) = (window, isFull);
         return false;
     }
 
@@ -175,7 +207,7 @@ internal sealed unsafe class WindowWatcher : IDisposable
     static void OnTimer(HWND window, uint message, nuint id, uint time)
     {
         PInvoke.KillTimer(default, id);
-        if (s_instance is not { } self || self._timer != id) return;
+        if (s_all.Find(its => its._timer == id) is not { } self) return;
         self._timer = 0;
         self.Update();
     }
@@ -183,7 +215,7 @@ internal sealed unsafe class WindowWatcher : IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static void OnWinEvent(HWINEVENTHOOK hook, uint type, HWND window, int objectId, int childId, uint thread, uint time)
     {
-        if (s_instance is not { } self) return;
+        if (s_all.Find(its => its.Owns(hook)) is not { } self) return;
         if (type == PInvoke.EVENT_SYSTEM_FOREGROUND)
         {
             self.Update();
@@ -195,13 +227,15 @@ internal sealed unsafe class WindowWatcher : IDisposable
             self.UpdateSoon();
     }
 
+    bool Owns(HWINEVENTHOOK hook) => hook == _foregroundHook || _foregroundThread.Owns(hook) || _fullscreenThread.Owns(hook) || _coverThread.Owns(hook);
+
     static HWINEVENTHOOK Hook(uint first, uint last, uint thread) =>
         PInvoke.SetWinEventHook(first, last, default(HMODULE), &OnWinEvent, 0, thread, PInvoke.WINEVENT_OUTOFCONTEXT | PInvoke.WINEVENT_SKIPOWNPROCESS);
 
     public void Dispose()
     {
-        Changed = ForegroundChanged = null;
-        if (s_instance == this) s_instance = null;
+        Changed = Checked = ForegroundChanged = null;
+        s_all.Remove(this);
         if (_timer != 0) PInvoke.KillTimer(default, _timer);
         PInvoke.UnhookWinEvent(_foregroundHook);
         _foregroundThread.Watch(0);
@@ -214,6 +248,8 @@ internal sealed unsafe class WindowWatcher : IDisposable
     {
         public uint Id { get; private set; }
         HWINEVENTHOOK _location, _destroy, _cloak;
+
+        public readonly bool Owns(HWINEVENTHOOK hook) => Id != 0 && (hook == _location || hook == _destroy || hook == _cloak);
 
         /// <summary>0 снимает подписку.</summary>
         public void Watch(uint thread)

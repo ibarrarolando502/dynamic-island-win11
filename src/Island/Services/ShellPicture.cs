@@ -65,8 +65,9 @@ static class ShellPicture
         }
     }
 
+    /// <param name="isIcon">Нужен значок, а не миниатюра.</param>
     /// <returns>BGRA с умноженной альфой; одни нули, если картинки нет.</returns>
-    static unsafe byte[] Draw(string name, int size)
+    public static unsafe byte[] Draw(string name, int size, bool isIcon = false)
     {
         var pixels = new byte[size * size * 4];
         if (name.StartsWith(ToastDetails.SitePrefix))
@@ -76,7 +77,7 @@ static class ShellPicture
         }
         if (PInvoke.SHCreateItemFromParsingName(name, null, out IShellItemImageFactory* factory).Failed) return pixels;
         // Миниатюра программы — тот же значок, но мельче и с полями.
-        bool isApp = name.StartsWith("shell:");
+        bool isApp = isIcon || name.StartsWith("shell:");
         var (source, width, height) = Ask(factory, size, isApp ? SIIGBF.SIIGBF_ICONONLY : SIIGBF.SIIGBF_RESIZETOFIT);
         if (width == 0 || isApp && source.AsSpan().SequenceEqual(BlankPage(size))) return pixels;
         // Фотография и кадр видео заполняют весь квадрат, лишнее обрезается. Поэтому они нужны крупнее: по короткой стороне.

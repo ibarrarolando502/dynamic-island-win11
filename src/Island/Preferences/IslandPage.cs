@@ -56,7 +56,11 @@ sealed class IslandPage : PreferencePage
             return (row, check);
         }
 
-        var behavior = AddGroup(L("Поведение", "Behavior"));
+        var behavior = AddGroup(L("Панель задач", "Taskbar"));
+        AddSwitch(L("Своя панель вместо панели Windows", "Island taskbar instead of the Windows one"), L("Под развёрнутым окном уходит вниз и возвращается к курсору", "Slides away under a maximized window and returns to the pointer"), () => settings.OwnTaskbar, value => settings.OwnTaskbar = value).Tag("BETA");
+        AddSwitch(L("Клавиша Win открывает «Пуск» этой панели", "The Win key opens this taskbar's Start"), L("А Win+S — её поиск. В играх на весь экран клавиши остаются как были", "And Win+S opens its search. Full-screen games keep the keys as they were"), () => settings.CatchesWin, value => settings.CatchesWin = value);
+
+        behavior = AddGroup(L("Поведение", "Behavior"));
         AddSwitch(L("Раскрывать под курсором", "Open under the pointer"), L("Выключите, чтобы открывать только клавишами и щелчком", "Turn off to open it only with keys or a click"), () => settings.OpensOnHover, value => settings.OpensOnHover = value);
         AddSwitch(L("Прятать в полноэкранных программах", "Hide in full-screen apps"), L("Играм и фильмам остров не мешает", "The island stays out of games and movies"), () => settings.HideInFullscreen, value => settings.HideInFullscreen = value);
         AddSwitch(L("Громкость и яркость только на острове", "Volume and brightness only on the island"), L("Окно Windows больше не появляется", "The Windows pop-up no longer appears"), () => settings.ReplacesLevelWindow, value => settings.ReplacesLevelWindow = value);

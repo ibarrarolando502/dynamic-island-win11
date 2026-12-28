@@ -66,6 +66,9 @@ abstract class Section
         return control;
     }
 
+    /// <summary>Элемента больше нет: мышь его не найдёт.</summary>
+    protected void Unregister(Control control) => _controls.Remove(control);
+
     /// <summary>Элемент, картинка которого лежит в другом месте: например, внутри списка.</summary>
     protected T Register<T>(T control) where T : Control
     {

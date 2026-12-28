@@ -59,7 +59,7 @@ static unsafe partial class ToastReceiver
     {
         const string name = "ToastActivatorCLSID=\"";
         string[] parts = app.Split('!');
-        if (FolderOf(parts[0]) is not { } folder) return null;
+        if (Packages.FolderOf(parts[0]) is not { } folder) return null;
         try
         {
             string manifest = File.ReadAllText(Path.Combine(folder, "AppxManifest.xml"));
@@ -69,26 +69,6 @@ static unsafe partial class ToastReceiver
             return at < 0 ? null : Parse(manifest[(at + name.Length)..].Split('"', 2)[0]);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-    }
-
-    static string? FolderOf(string family)
-    {
-        uint count = 0, length = 0;
-        fixed (char* name = family)
-        {
-            PInvoke.GetPackagesByPackageFamily(name, &count, null, &length, null);
-            if (count == 0) return null;
-            var names = new PWSTR[count];
-            char[] text = new char[length];
-            fixed (PWSTR* all = names)
-            fixed (char* its = text)
-            {
-                if (PInvoke.GetPackagesByPackageFamily(name, &count, all, &length, its) != 0) return null;
-                uint size = 1024;
-                char* path = stackalloc char[(int)size];
-                return PInvoke.GetPackagePathByFullName((PCWSTR)all[0].Value, &size, path) == 0 ? new(path) : null;
-            }
-        }
     }
 
     /// <summary>Обычная программа — в свойствах своего ярлыка.</summary>
@@ -142,6 +122,15 @@ static unsafe class PropertyStore
 
     /// <summary>Файл, на который указывает ярлык.</summary>
     public static string? Target(nint store) => Text(store, s_link, 2);
+
+    /// <summary>Чем окно просит запускать себя снова: строка с файлом и параметрами.</summary>
+    public static string? Relaunch(nint store) => Text(store, s_model, 2);
+
+    /// <summary>И как при этом называть программу.</summary>
+    public static string? RelaunchName(nint store) => Text(store, s_model, 4);
+
+    /// <summary>Заголовок: так подписана задача в меню программы на панели.</summary>
+    public static string? Title(nint store) => Text(store, new("F29F85E0-4FF9-1068-AB91-08002B27B3D9"), 2);
 
     /// <summary>Её приёмник щелчков.</summary>
     public static Guid? Receiver(nint store)

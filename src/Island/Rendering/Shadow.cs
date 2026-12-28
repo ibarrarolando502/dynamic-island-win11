@@ -10,7 +10,7 @@ namespace Island.Rendering;
 /// </summary>
 static class Shadow
 {
-    const int Reach = 36;       // насколько тень выступает за капсулу
+    public const int Reach = 36; // насколько тень выступает за капсулу
     const float Sigma = 12;     // размытие «24 px» в терминах CSS
     const float Opacity = 0.45f;
     const int Drop = 6;         // сдвиг вниз
@@ -27,7 +27,9 @@ static class Shadow
         return container;
     }
 
-    static SpriteVisual CreateLayer(Painter painter, Capsule capsule, int width, int height, int radius, string opacity)
+    /// <summary>Тень под фигурой, которая бывает и такого размера, и больше: картинка растягивается за середину.</summary>
+    /// <param name="opacity">Выражение: насколько тень видна.</param>
+    public static SpriteVisual CreateLayer(Painter painter, IShape shape, int width, int height, int radius, string opacity)
     {
         const int reach = Reach / Shrink;
         (width, height, radius) = (width / Shrink | 1, height % 2 == 0 ? height / Shrink : height / Shrink | 1, radius / Shrink); // посередине должен остаться пиксель, который растянется
@@ -45,9 +47,9 @@ static class Shadow
         nineGrid.SetInsetScales(Shrink);
 
         var layer = painter.CreateSprite(nineGrid, default, default);
-        capsule.Bind(layer, "Offset", $"Vector3(-{Reach}, {Drop - Reach}, 0)");
-        capsule.Bind(layer, "Size", $"s.Size + Vector2({2 * Reach}, {2 * Reach})");
-        capsule.Bind(layer, "Opacity", opacity);
+        shape.Bind(layer, "Offset", $"Vector3(-{Reach}, {Drop - Reach}, 0)");
+        shape.Bind(layer, "Size", $"s.Size + Vector2({2 * Reach}, {2 * Reach})");
+        shape.Bind(layer, "Opacity", opacity);
         return layer;
     }
 

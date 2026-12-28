@@ -45,7 +45,7 @@ sealed class Draft : IDisposable
         }
     }
 
-    static unsafe string Downloads()
+    public static unsafe string Downloads()
     {
         var id = PInvoke.FOLDERID_Downloads;
         PWSTR path;

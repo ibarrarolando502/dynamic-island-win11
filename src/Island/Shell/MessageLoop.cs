@@ -32,6 +32,16 @@ sealed unsafe class MessageLoop
         return alarm;
     }
 
+    /// <summary>Тот, кто завёл будильник, закрывается раньше самой программы.</summary>
+    public void Remove(params ReadOnlySpan<Alarm> alarms)
+    {
+        foreach (var alarm in alarms)
+        {
+            alarm.Due = double.PositiveInfinity;
+            _alarms.Remove(alarm);
+        }
+    }
+
     public void Quit() => _running = false;
 
     public void Run()

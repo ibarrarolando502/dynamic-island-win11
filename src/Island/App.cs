@@ -4,6 +4,7 @@ using Island.Core.Calendars;
 using Island.Core.Files;
 using Island.Core.Keys;
 using Island.Core.Phrases;
+using Island.Dock;
 using Island.Interop;
 using Island.Rendering;
 using Island.Services;
@@ -100,6 +101,9 @@ sealed class App : IDisposable
     readonly Hotkeys _keys;
     readonly ScreenStrip _strip;
     readonly WindowWatcher _windows;
+    /// <summary>Своя панель задач; null, пока на экране панель Windows.</summary>
+    DockHost? _dock;
+    readonly SystemTaskbar? _taskbar;
 
     readonly Painter _painter;
     readonly ContainerVisual _root;
@@ -218,14 +222,17 @@ sealed class App : IDisposable
         _strip = new(_window.Hwnd);
         _tray.ExplorerRestarted += () =>
         {
+            _taskbar?.OnExplorerRestarted();
             _strip.Restore();
             HideLevelWindow();
         };
 
         _toasts = new(loop);
+        if (!isDemo) _taskbar = new(loop);
         _windows = new();
         _windows.Changed += Refresh;
         _windows.ForegroundChanged += _window.BringToTop;
+        _windows.ForegroundChanged += () => _taskbar?.Check();
 
         _power = services.Power.Status;
         services.Media.Changed += Refresh;
@@ -268,6 +275,8 @@ sealed class App : IDisposable
         _toasts.Awaiting += OnToastAwaiting;
         _toasts.Gone += OnToastGone;
         _window.SessionEnding += services.Notifications.Flush;
+        _window.SessionEnding += () => _dock?.Services.Remember();
+        if (!isDemo) _window.SessionEnding += SystemTaskbar.Restore; // автоскрытие Windows запоминает, и после входа панель пряталась бы и без острова
 
         (EventPhrase.IsMonthFirst, EventPhrase.IsTwelveHour) = (WindowsLook.IsMonthFirst, WindowsLook.IsTwelveHour);
         ApplySettings();
@@ -416,6 +425,7 @@ sealed class App : IDisposable
             case IslandAction.Microphone: ToggleMicrophone(); break;
             case IslandAction.BrightnessUp: ChangeBrightness(1); break;
             case IslandAction.BrightnessDown: ChangeBrightness(-1); break;
+            case IslandAction.Taskbar: TurnDock(_dock is null); break;
             case IslandAction.ToggleIsland: SetHiddenByUser(!_isHiddenByUser || _isUrgent); break; // спрятанный вышел с уведомлением: клавиша прячет его снова
         }
         Refresh();
@@ -588,6 +598,11 @@ sealed class App : IDisposable
     void ShowLevel(IslandMode kind)
     {
         if (_isHiddenByUser) return; // даже если он сейчас вышел с уведомлением: своё окно Windows уже показывает
+        if (_dock is not null && (kind == IslandMode.Volume ? _dock.ShowsVolume : _dock.ShowsBrightness))
+        {
+            HideLevelWindow(); // уровень и так на карточке над панелью, под самой рукой
+            return;
+        }
         double now = Clock.Now;
         if (ReplacesLevelWindow) ShowOverFullscreen(now); // своё окно Windows показала бы и поверх игры
         if (_model.Mode == IslandMode.Panel)
@@ -655,14 +670,44 @@ sealed class App : IDisposable
             Refresh();
             _stage = CreateStage();
             _tray.Rename();
+            _dock?.Rebuild();
         }
         _model.OpensOnHover = _settings.OpensOnHover;
         _showsNotifications = _settings.ShowNotifications;
+        SetDock(_isDemo ? Environment.GetCommandLineArgs().Contains("--dock") : _settings.OwnTaskbar);
+        _dock?.ReadKeys();
         TakeKeys();
         _services.Calendar.Reload();
         _services.Holidays.Reload();
         _services.Notifications.Reload();
         Arrange();
+    }
+
+    /// <summary>
+    /// Ставит свою панель задач или возвращает панель Windows. Своя сначала появляется, а потом пропадает прежняя, и наоборот: ни мгновения человек не остаётся совсем без панели.
+    /// </summary>
+    void SetDock(bool isOn)
+    {
+        if (_taskbar is not null && !isOn) _taskbar.IsHiding = false; // и при запуске тоже: в прошлый раз остров мог не успеть вернуть панель вместе с компьютером
+        if (isOn == _dock is not null) return;
+        Log.Write("панель", $"своя: {isOn}");
+        if (isOn)
+        {
+            _dock = new(_loop, _painter, _services, _isDemo ? DockDemo.Create(_loop) : DockServices.CreateForSystem(_loop), Run) { OpenSettings = _services.Actions.OpenSettings, TurnOff = () => TurnDock(false), Worked = () => _cleanup.Due = Math.Min(_cleanup.Due, Clock.Now + CalmDelay) };
+            if (_taskbar is not null) _taskbar.IsHiding = true;
+            return;
+        }
+        _retired = (_retired, _dock); // у её пружин должен пройти хотя бы кадр, см. Animations
+        _dock!.Dispose();
+        _dock = null;
+        _cleanup.Due = Clock.Now + CalmDelay; // не раньше: уборка забыла бы и её пружины
+    }
+
+    void TurnDock(bool isOn)
+    {
+        if (!_isDemo) _settings.OwnTaskbar = isOn;
+        // Просит об этом обычно сама панель, и закончить она должна раньше, чем исчезнет.
+        SynchronizationContext.Current!.Post(_ => SetDock(isOn), null);
     }
 
     /// <summary>
@@ -830,6 +875,7 @@ sealed class App : IDisposable
 
     void OnWindowMoved()
     {
+        _dock?.OnScreensChanged();
         // И в свою полосу окно может залезть: одни программы места панелей не признают, а другие окна туда перетаскивают мышью.
         _windows.Watch(_window.Monitor, _placement == Placement.Over ? default : _window.ToScreen(Stage.CompactPlace));
         if (_painter.Scale != _window.Scale)
@@ -849,6 +895,7 @@ sealed class App : IDisposable
     void OnSettingsChanged()
     {
         WindowsLook.Reload();
+        _dock?.OnSettingsChanged();
         (EventPhrase.IsMonthFirst, EventPhrase.IsTwelveHour) = (WindowsLook.IsMonthFirst, WindowsLook.IsTwelveHour);
         if (_model.Mode == IslandMode.Panel) _services.Holidays.Refresh(); // сменили страну; закрытой панели они пока ни к чему
         _services.Calendar.Refresh(); // перевели часы или сменили пояс: времена событий нужно пересчитать
@@ -946,6 +993,7 @@ sealed class App : IDisposable
 
     void OnPointerReleased(Vector2 point)
     {
+        _dock?.CloseMenus();
         Track(point);
         if (_filesPressedAt is not null)
         {
@@ -967,6 +1015,7 @@ sealed class App : IDisposable
     /// <summary>Правый щелчок значит что-то только на файлах: остров спрашивает, что с ними сделать.</summary>
     void OnRightClicked(Vector2 point)
     {
+        _dock?.CloseMenus();
         Track(point);
         if (_model.Mode != IslandMode.Panel) _aimed = AimAt(point);
         if (_model.Mode == IslandMode.Panel && !HasSlippedFromStack(point))
@@ -1361,6 +1410,8 @@ sealed class App : IDisposable
         if (_model.Mode != IslandMode.Panel && Clock.Now >= forgetAt && _views.Remove(IslandMode.Panel, out var panel)) _stage.Forget(panel); // заново она создаётся за один кадр
         _retired = null;
         _strip.Check(_window.WorkTop);
+        _dock?.CleanUp();
+        _taskbar?.Check();
         _windows.Update(); // место под остров проводник раздаёт не сразу, и окна могли сдвинуться без нашего ведома
         GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         _painter.Trim();
@@ -1424,6 +1475,7 @@ sealed class App : IDisposable
     [
         new(L("Настройки", "Settings"), _services.Actions.OpenSettings),
         new(L("Подсказки", "Tips"), () => Open(CardKind.Tips, Clock.Now)),
+        new(_dock is null ? L("Своя панель задач (BETA)", "Island taskbar (BETA)") : L("Вернуть панель Windows", "Bring back the Windows taskbar"), () => TurnDock(_dock is null)),
         new(_isHiddenByUser ? L("Показать остров", "Show the island") : L("Спрятать остров", "Hide the island"), () => SetHiddenByUser(!_isHiddenByUser)),
         MenuItem.Separator,
         new(L("Выход", "Quit"), _loop.Quit),
@@ -1431,6 +1483,8 @@ sealed class App : IDisposable
 
     public void Dispose()
     {
+        SetDock(false); // первой: без острова человек обойдётся, а без панели задач нет
+        _taskbar?.Dispose();
         _keys.Dispose();
         if (!_isDemo) LevelWindow.Restore();
         _services.Spectrum.Stop();

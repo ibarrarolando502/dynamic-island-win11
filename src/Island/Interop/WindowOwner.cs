@@ -91,6 +91,10 @@ static unsafe partial class WindowOwner
         return isKnown ? new(path, 0, (int)size) : null;
     }
 
+    /// <summary>То, как окно представилось Windows, см. <see cref="PropertyStore"/>.</summary>
+    /// <returns>0, если спросить не вышло.</returns>
+    public static nint StoreOf(HWND window) => SHGetPropertyStoreForWindow((nint)window.Value, PropertyStore.Type, out nint store) < 0 ? 0 : store;
+
     /// <summary>Имя, под которым панель задач собирает окна вместе.</summary>
     /// <returns>Пусто, если окно его не называет.</returns>
     public static string AppOf(HWND window)

@@ -17,6 +17,19 @@ static unsafe partial class WindowsLook
     /// <summary>Светлый оттенок акцента: им Windows отмечает включённое в тёмной теме.</summary>
     public static Color Accent => s_accent ??= new UISettings().GetColorValue(UIColorType.AccentLight2);
 
+    /// <summary>Прозрачность в параметрах Windows не выключена.</summary>
+    public static bool IsTransparent => new UISettings().AdvancedEffectsEnabled;
+
+    /// <summary>«Показывать панель задач на всех дисплеях»: так с самого начала, и пока этого не меняли, записи в реестре нет.</summary>
+    public static bool HasTaskbarOnEveryScreen
+    {
+        get
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+            return key?.GetValue("MMTaskbarEnabled") is not 0;
+        }
+    }
+
     /// <summary>Пользователь изменил настройки Windows.</summary>
     public static void Reload() => s_accent = null;
 

@@ -9,8 +9,13 @@ static class Palette
     // Цвета сняты с образцов в папке concept.
     /// <summary>Настоящий чёрный: остров — это кусочек края экрана, а не серая карточка поверх него.</summary>
     public static readonly Color Body = Rgb(0x000000);
-    /// <summary>Едва заметная кромка: без неё чёрный остров теряется на тёмных окнах.</summary>
-    public static readonly Color Edge = Rgb(0x262626);
+
+    // Кромка у всего, что лежит поверх чужих окон, одна: у острова, у карточек, у панели задач. Рамкой она выглядеть не должна, а нужна, только чтобы чёрное не терялось на чёрном.
+    public static readonly Color Edge = Rgb(0x161616);
+    /// <summary>Она же на стекле, за которым виден рабочий стол.</summary>
+    public static readonly Color GlassEdge = White(0.07);
+    /// <summary>Черта между частями одной и той же вещи.</summary>
+    public static readonly Color Line = White(0.09);
 
     // Чернил четыре: главное, слова, которые нажимают, подробности и то, чего сейчас нельзя. Под курсором белеет само слово: подложек у элементов нет.
     public static readonly Color Ink = Rgb(0xFFFFFF), Soft = Rgb(0xB0B0B5), Quiet = Rgb(0x828284), Faint = Rgb(0x4C4C4E);
@@ -59,9 +64,30 @@ static class Icons
     public const string Calendar = "\uE787", Link = "\uE71B", Shelf = "\uE7B8", Check = "\uE73E", Failed = "\uE783", Charging = "\uE945";
     public const string File = "\uE8A5", Folder = "\uE8B7", Files = "\uF571";
     public const string Brightness = "\uE706";
-    public const string VolumeOff = "\uE74F";
+    public const string App = "\uECAA", More = "\uE712", Cable = "\uE839", NoNetwork = "\uF384";
+    public const string VolumeOff = "\uE74F", Bluetooth = "\uE702", Quiet = "\uE708", Back = "\uE72B", Computer = "\uE770";
+    public const string Settings = "\uE713", Picture = "\uEB9F", Video = "\uE714", Web = "\uE774", Open = "\uE8A7", Admin = "\uE7EF", OpenFolder = "\uE838", Copy = "\uE8C8", Pin = "\uE718", Unpin = "\uE77A", Person = "\uE77B", Power = "\uE7E8", Restart = "\uE777", Frost = "\uEA38", SignOut = "\uF3B1", Bin = "\uE74D", Taskbar = "\uE90E", Enter = "\uE751";
+    public const string Lock = "\uE72E", Eye = "\uE7B3", EyeOff = "\uED1A", Spatial = "\uF61F";
+    public const string Mouse = "\uE962", Keyboard = "\uE92E", Phone = "\uE8EA", Gamepad = "\uE7FC", Watch = "\uE916";
 
     public static string For(SoundDeviceKind device) => device switch { SoundDeviceKind.Headphones => Headphones, SoundDeviceKind.Monitor => Monitor, SoundDeviceKind.Laptop => Laptop, _ => Speakers };
+
+    static readonly string[] WirelessSteps = ["\uE872", "\uE873", "\uE874", "\uE701"];
+
+    /// <param name="bars">Уровень сигнала, 0..4.</param>
+    public static string Wireless(int bars) => WirelessSteps[Math.Clamp(bars - 1, 0, 3)];
+
+    static readonly string[] MobileSteps = ["\uE86D", "\uE86E", "\uE86F", "\uE870"];
+
+    /// <param name="bars">Уровень сигнала, 0..4.</param>
+    public static string Mobile(int bars) => MobileSteps[Math.Clamp(bars - 1, 0, 3)];
+
+    /// <summary>Лежачая батарейка, которую заряд заполняет десятыми долями.</summary>
+    public static string Battery(int percent, bool isCharging)
+    {
+        int step = Math.Clamp((percent + 5) / 10, 0, 10);
+        return isCharging ? step switch { 10 => "\uEA93", 9 => "\uE83E", _ => $"{(char)(0xE85A + step)}" } : step == 10 ? "\uE83F" : $"{(char)(0xE850 + step)}";
+    }
 
     static readonly string[] VolumeSteps = ["\uE992", "\uE993", "\uE994", "\uE995"];
 

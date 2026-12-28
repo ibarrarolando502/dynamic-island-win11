@@ -53,6 +53,13 @@ internal sealed class AppSettings
         set => Write(Key, nameof(Placement), (int)value);
     }
 
+    /// <summary>Своя панель задач вместо панели Windows. Меняет она слишком много, чтобы включаться самой: только по просьбе.</summary>
+    public bool OwnTaskbar
+    {
+        get => Read(Key, nameof(OwnTaskbar)) is int value && value != 0;
+        set => Write(Key, nameof(OwnTaskbar), value ? 1 : null);
+    }
+
     public bool StartWithWindows
     {
         get => Startup is { } program && program.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
@@ -143,6 +150,76 @@ internal sealed class AppSettings
     {
         get => Read(Key, nameof(SoundKinds)) as string[] ?? [];
         set => Write(Key, nameof(SoundKinds), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>Строки карточки звука и сети, которые человек спрятал или попросил показать, см. <see cref="Core.Dock.QuickChoice"/>.</summary>
+    public string[] QuickItems
+    {
+        get => Read(Key, nameof(QuickItems)) as string[] ?? [];
+        set => Write(Key, nameof(QuickItems), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>Что открывали из поиска, см. <see cref="Core.Dock.SearchHistory"/>.</summary>
+    public string[] SearchHistory
+    {
+        get => Read(Key, nameof(SearchHistory)) as string[] ?? [];
+        set => Write(Key, nameof(SearchHistory), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>Закреплённое в «Пуске», см. <see cref="Core.Dock.StartPins"/>.</summary>
+    public string[] StartPins
+    {
+        get => Read(Key, nameof(StartPins)) as string[] ?? [];
+        set => Write(Key, nameof(StartPins), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>Что было закреплено в «Пуске» самой Windows, когда с ней сверялись; null — ещё не сверялись, см. <see cref="Core.Dock.PinnedDiff"/>.</summary>
+    public string[]? StartSeen
+    {
+        get => Read(Key, nameof(StartSeen)) as string[];
+        set => Write(Key, nameof(StartSeen), value);
+    }
+
+    /// <summary>Закреплённое на своей панели, см. <see cref="Core.Dock.TaskbarPins"/>.</summary>
+    public string[] TaskbarPins
+    {
+        get => Read(Key, nameof(TaskbarPins)) as string[] ?? [];
+        set => Write(Key, nameof(TaskbarPins), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>Что было закреплено на панели самой Windows, когда с ней сверялись; null — ещё не сверялись.</summary>
+    public string[]? TaskbarSeen
+    {
+        get => Read(Key, nameof(TaskbarSeen)) as string[];
+        set => Write(Key, nameof(TaskbarSeen), value);
+    }
+
+    /// <summary>Win и Win+S открывают «Пуск» и поиск своей панели, пока она есть.</summary>
+    public bool CatchesWin
+    {
+        get => Read(Key, nameof(CatchesWin)) is not 0;
+        set => Write(Key, nameof(CatchesWin), value ? null : 0);
+    }
+
+    /// <summary>Программы, которыми недавно пользовались, см. <see cref="Core.Dock.UsedPrograms"/>.</summary>
+    public string[] RecentPrograms
+    {
+        get => Read(Key, nameof(RecentPrograms)) as string[] ?? [];
+        set => Write(Key, nameof(RecentPrograms), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>В этот список уже внесли то, что помнит Windows. Второй раз этого не делают: пустым его мог оставить и сам человек.</summary>
+    public bool IsRecentFilled
+    {
+        get => Read(Key, nameof(IsRecentFilled)) is 1;
+        set => Write(Key, nameof(IsRecentFilled), value ? 1 : null);
+    }
+
+    /// <summary>Панель задач Windows сейчас спрятана: номер процесса, который её спрятал, и каким до этого было автоскрытие (ABS_*). null — панель на месте. Одним числом: два значения сторож мог бы застать записанными наполовину.</summary>
+    public (uint Owner, uint State)? HiddenTaskbar
+    {
+        get => Read(Key, nameof(HiddenTaskbar)) is long value ? ((uint)value, (uint)(value >> 32)) : null;
+        set => Write(Key, nameof(HiddenTaskbar), value is { } its ? (long)its.State << 32 | its.Owner : null);
     }
 
     /// <summary>Папки, куда недавно перемещали файлы с полки.</summary>

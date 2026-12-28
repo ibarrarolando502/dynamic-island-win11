@@ -19,7 +19,7 @@ internal partial interface IMMDeviceEnumerator
 
     [PreserveSig] int EnumAudioEndpoints(DataFlow flow, uint states, [MarshalUsing(typeof(UniqueComInterfaceMarshaller<IMMDeviceCollection>))] out IMMDeviceCollection? devices);
     [PreserveSig] int GetDefaultAudioEndpoint(DataFlow flow, Role role, [MarshalUsing(typeof(UniqueComInterfaceMarshaller<IMMDevice>))] out IMMDevice? device);
-    void GetDevice();
+    [PreserveSig] int GetDevice([MarshalAs(UnmanagedType.LPWStr)] string id, [MarshalUsing(typeof(UniqueComInterfaceMarshaller<IMMDevice>))] out IMMDevice? device);
     [PreserveSig] int RegisterEndpointNotificationCallback(IMMNotificationClient client);
     [PreserveSig] int UnregisterEndpointNotificationCallback(IMMNotificationClient client);
 }
@@ -65,22 +65,25 @@ internal struct PropertyKey
     public static readonly PropertyKey FriendlyName = new() { Format = new("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 14 };
     public static readonly PropertyKey FormFactor = new() { Format = new("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E"), Id = 0 };
     public static readonly PropertyKey Icon = new() { Format = new("259ABFFC-50A7-47CE-AF08-68C9A7D73366"), Id = 12 };
+    /// <summary>Какому предмету устройство принадлежит: у наушников с микрофоном он один на всё.</summary>
+    public static readonly PropertyKey Container = new() { Format = new("8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C"), Id = 2 };
 
     public Guid Format;
     public uint Id;
 }
 
-/// <summary>PROPVARIANT: остров читает из него только строки и числа.</summary>
+/// <summary>PROPVARIANT: остров читает из него только строки, числа и куски памяти.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe partial struct PropertyValue
 {
-    /// <summary>VT_LPWSTR</summary>
-    public const ushort Text = 31;
+    /// <summary>VT_CLSID: в <see cref="Content"/> адрес самого GUID.</summary>
+    public const ushort Id = 72;
+    /// <summary>VT_LPWSTR, VT_I2 и VT_BLOB. У куска памяти в <see cref="Content"/> длина, а лежит он там, куда показывает <see cref="Data"/>.</summary>
+    public const ushort Text = 31, Short = 2, Blob = 65;
 
     public ushort Type;
     readonly ushort _a, _b, _c;
-    public nint Content;
-    readonly nint _d;
+    public nint Content, Data;
 
     [LibraryImport("ole32.dll", EntryPoint = "PropVariantClear")]
     public static partial int Clear(PropertyValue* value);

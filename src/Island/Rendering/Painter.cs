@@ -41,18 +41,28 @@ readonly record struct TextStyle(string Font, int Weight, float Size, bool IsWra
 /// <summary>Рисует текст и картинки в поверхности композиции. Всё движение поверх них — дело DWM.</summary>
 sealed class Painter
 {
-    readonly DrawingDevice _drawing = new();
+    readonly DrawingDevice _drawing;
     readonly CompositionGraphicsDevice _device;
-    readonly TextFactory _text = new();
-    readonly Dictionary<TextStyle, nint> _formats = [];
+    readonly TextFactory _text;
+    readonly Dictionary<TextStyle, nint> _formats;
     nint _tabular, _proportional; // свойства шрифта для чисел
 
     public Painter(Compositor compositor, float scale)
     {
         Compositor = compositor;
         Scale = scale;
+        (_drawing, _text, _formats) = (new(), new(), []);
         _device = CompositionInterop.CreateGraphicsDevice(compositor, _drawing.Handle);
     }
+
+    /// <summary>То же самое для экрана с другим масштабом: устройство и шрифты общие.</summary>
+    Painter(Painter other, float scale)
+    {
+        (Compositor, Scale) = (other.Compositor, scale);
+        (_drawing, _device, _text, _formats) = (other._drawing, other._device, other._text, other._formats);
+    }
+
+    public Painter For(float scale) => new(this, scale);
 
     public Compositor Compositor { get; }
 

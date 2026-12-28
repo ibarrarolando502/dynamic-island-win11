@@ -5,11 +5,17 @@ using Windows.UI.Composition;
 
 namespace Island.Rendering;
 
+/// <summary>То, к размеру чего привязывают остальное; в выражении он доступен как s.Size.</summary>
+interface IShape
+{
+    void Bind(CompositionObject target, string property, string expression);
+}
+
 /// <summary>
 /// Тело острова. Анимируется одно значение — размер: пружину для него считает DWM, а положение, контур, тень и обрезка содержимого
 /// привязаны к нему выражениями. Поэтому они не расходятся, и приложение не рисует ни одного кадра само.
 /// </summary>
-sealed class Capsule
+sealed class Capsule : IShape
 {
     public const int CompactHeight = 38;
     public const float MaxRadius = 42;

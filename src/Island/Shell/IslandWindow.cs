@@ -120,16 +120,10 @@ sealed unsafe class IslandWindow : IDisposable
     public bool TakeKeyboard()
     {
         (_returnsLater, TouchedAt) = (false, Clock.Now);
-        var window = PInvoke.GetForegroundWindow();
-        // Пока одно окно сменяет другое, активного нет вовсе, и возвращать клавиатуру было бы некому.
-        for (int i = 0; window.IsNull && i < 10; i++)
-        {
-            Thread.Sleep(10);
-            window = PInvoke.GetForegroundWindow();
-        }
+        var window = Keyboard.WaitForActive(); // ему клавиатуру потом и возвращать
         if (window != _input)
         {
-            _previous = window;
+            _previous = Dock.DockWindow.IsOwn(window) ? Dock.DockWindow.Foreground : window; // на панели было открыто меню: вернуть нужно тому, с чем работали до него
             PInvoke.SetForegroundWindow(_input);
         }
         return _hasKeyboard = PInvoke.GetForegroundWindow() == _input;

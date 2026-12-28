@@ -1,3 +1,4 @@
+using Island.Dock;
 using Island.Interop;
 using Island.Services;
 using Island.Shell;
@@ -59,6 +60,25 @@ static class Program
             return;
         }
 
+        if (args is [AppHelper.Argument, .. var asks])
+        {
+            AppHelper.Serve(asks);
+            return;
+        }
+
+        if (args is [SearchHelper.Argument])
+        {
+            SearchHelper.Serve();
+            return;
+        }
+
+        // Сторож: вернёт панель задач Windows, если остров оборвут.
+        if (args is [SystemTaskbar.GuardArgument, var parent])
+        {
+            SystemTaskbar.Serve(parent);
+            return;
+        }
+
         // Настройки — отдельное окно со своим процессом, см. Preferences.
         if (args is [Preferences.SettingsApp.Argument])
         {
@@ -112,6 +132,7 @@ static class Program
         Log.Write("падение", $"{error.GetType().Name}, подробности в crash.log");
 
         if (!s_isIsland) return;
+        SystemTaskbar.Restore(); // без панели задач человек остаться не должен
         LevelWindow.Restore(); // иначе громкость не показывал бы уже никто
         Task.Run(ToastWindow.Restore).Wait(500); // а уведомления — Windows
     }
