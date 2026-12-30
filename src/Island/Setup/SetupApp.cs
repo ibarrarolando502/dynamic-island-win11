@@ -22,6 +22,20 @@ sealed class SetupApp : IDisposable
 
     /// <summary>Пока он занят, установщик открыт.</summary>
     public const string MutexName = Program.Name + ".Setup";
+    /// <summary>Открыт ли установщик.</summary>
+    public static bool IsRunning => IsHeld(MutexName);
+
+    public static bool IsHeld(string mutex)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(mutex, out var its)) return false;
+            its.Dispose();
+        }
+        catch (UnauthorizedAccessException) { } // установщик запустили от имени администратора
+        return true;
+    }
+
     /// <summary>Так об этом сообщает и установщик самой Windows.</summary>
     const int AlreadyRunning = 1618;
 

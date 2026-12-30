@@ -30,6 +30,13 @@ sealed unsafe class TrayHost : ITrayIcons, IDisposable
     const uint Glance = 30;
     /// <summary>Раз в столько миллисекунд проверять, не появилась ли панель и не ожила ли. В остальное время опроса нет: о переменах говорят события, а на всякий случай остров проверяет место сам, см. <see cref="Check"/>.</summary>
     const uint CheckInterval = 5000;
+    /// <summary>То же, пока проводник собирает свою панель.</summary>
+    const uint BuildInterval = 500;
+    /// <summary>
+    /// Столько секунд новый проводник запускается сам, и чужое окно вместо своей панели ему в это время лучше не находить. Программы из автозагрузки он начинает открывать позже.
+    /// Если панели на экране нет и через полминуты, её прячет другая программа.
+    /// </summary>
+    const double Building = 5, Built = 30;
 
     // Окна и ловушки зовут обработчик в своём потоке, а поток у каждого экземпляра свой.
     [ThreadStatic] static TrayHost? s_instance;
@@ -45,6 +52,8 @@ sealed unsafe class TrayHost : ITrayIcons, IDisposable
     HWND _icons;
     HWINEVENTHOOK _hook;
     bool _isSilent, _hasMissed; // панель Windows молчит; пропустила что-нибудь с прошлого Announce
+    HWND _announced; // об этой панели проводник уже объявил
+    bool _isEarly; // панель есть, но проводник её ещё собирает
     long _until; // до какого времени ждёт самая первая из вложенных друг в друга просьб; 0 — не ждёт никто
     // Ставятся разом, а читаются из другого потока.
     volatile Tuple<Rectangle, Rectangle>? _place;
@@ -159,13 +168,15 @@ sealed unsafe class TrayHost : ITrayIcons, IDisposable
     /// <summary>Опрос нужен, только пока чего-то ждут: новой панели или чтобы ответила зависшая.</summary>
     void Wait()
     {
-        if (_real.IsNull || _hasMissed) PInvoke.SetTimer(_watch, 1, CheckInterval, null);
+        if (_real.IsNull || _hasMissed) PInvoke.SetTimer(_watch, 1, _isEarly ? BuildInterval : CheckInterval, null);
         else PInvoke.KillTimer(_watch, 1);
     }
 
     void Compare()
     {
         var real = FindReal();
+        _isEarly = real != _real && !real.IsNull && !IsBuilt(real);
+        if (_isEarly) real = default;
         if (real != _real || real.IsNull)
         {
             Lower();
@@ -197,6 +208,9 @@ sealed unsafe class TrayHost : ITrayIcons, IDisposable
         PInvoke.SetWindowPos(_icons, default, icons.left - panel.left, icons.top - panel.top, icons.right - icons.left, icons.bottom - icons.top, SET_WINDOW_POS_FLAGS.SWP_NOACTIVATE | SET_WINDOW_POS_FLAGS.SWP_NOZORDER);
         if (!isFirst) Log.Write("панель", $"место над панелью Windows возвращено: {PInvoke.FindWindow(ClassName, null) == Window}");
     }
+
+    /// <summary>Готова ли панель принимать значки: проводник либо объявил об этом, либо уже показал её.</summary>
+    bool IsBuilt(HWND real) => WindowOwner.AgeOf(real) is var age && (age > Built || age > Building && (real == _announced || PInvoke.IsWindowVisible(real)));
 
     HWND Window => new(_window);
 
@@ -378,7 +392,11 @@ sealed unsafe class TrayHost : ITrayIcons, IDisposable
         {
             if (message == PInvoke.WM_CLOSE) return default; // цикл уже знает, что пора
             if (message == PInvoke.WM_TIMER) host.Look();
-            else if (message == host._taskbarCreated && !IsAnnouncement(w)) host.LookSafely();
+            else if (message == host._taskbarCreated && !IsAnnouncement(w))
+            {
+                host._announced = FindReal();
+                host.LookSafely();
+            }
         }
         else if (window == host.Window && host._window != 0)
         {

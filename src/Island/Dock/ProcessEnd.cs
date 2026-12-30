@@ -20,13 +20,24 @@ sealed unsafe class ProcessEnd : IDisposable
     public ProcessEnd(uint id, Action<ProcessEnd> ended)
     {
         (Id, _ended, _self) = (id, ended, GCHandle.Alloc(this));
-        _process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_SYNCHRONIZE | PROCESS_ACCESS_RIGHTS.PROCESS_TERMINATE, false, id);
+        _process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_SYNCHRONIZE | PROCESS_ACCESS_RIGHTS.PROCESS_TERMINATE | PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, id);
         HANDLE wait = default;
         if (!_process.IsNull) PInvoke.RegisterWaitForSingleObject(&wait, _process, &OnEnd, (void*)GCHandle.ToIntPtr(_self), PInvoke.INFINITE, WORKER_THREAD_FLAGS.WT_EXECUTEONLYONCE);
         _wait = wait;
     }
 
     public uint Id { get; }
+
+    /// <summary>С чем процесс закончился; пока он работает, смысла в этом нет.</summary>
+    public uint Code
+    {
+        get
+        {
+            uint code = 0;
+            PInvoke.GetExitCodeProcess(_process, &code);
+            return code;
+        }
+    }
 
     public void Kill() => PInvoke.TerminateProcess(_process, 0);
 

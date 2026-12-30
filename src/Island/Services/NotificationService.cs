@@ -35,6 +35,8 @@ internal sealed class NotificationService : INotificationService, IDisposable
     const int MaxTalks = 20;
     /// <summary>О том, что пришло раньше, говорить уже поздно: сигнала Windows не подала, и нашлось оно лишь сейчас.</summary>
     static readonly TimeSpan Late = TimeSpan.FromMinutes(1);
+    /// <summary>Полторы минуты: дольше служба уведомлений после входа не запускается.</summary>
+    const int MaxMisses = 10;
     /// <summary>Сообщения часто идут одно за другим, и писать историю на диск после каждого незачем.</summary>
     static readonly TimeSpan SaveDelay = TimeSpan.FromSeconds(10);
 
@@ -53,6 +55,7 @@ internal sealed class NotificationService : INotificationService, IDisposable
     AppNotification[]? _entries; // как их отдал слушатель, новые сначала; null, пока список ни разу не прочитан
     NotificationHistory? _history; // null, пока не прочитана с диска и если её не ведут
     bool _isConnected, _isReading, _isStale, _isLooking, _isShown, _isDirty, _isSaving;
+    int _misses; // столько раз служба ещё не ответила
     uint _lastRead = uint.MaxValue; // Windows считает свои от нуля вверх, а прочитанным в окошках остров даёт номера с другого конца
     Task _writing = Task.CompletedTask; // файл один, и пишут в него по очереди: старая запись не должна лечь поверх новой
 
@@ -179,6 +182,14 @@ internal sealed class NotificationService : INotificationService, IDisposable
             if (reading is not null && _isConnected) Apply(reading);
         }
         _isReading = false;
+        if (_isConnected && _entries is null && Access == NotificationAccess.NeedsSetup && _misses < MaxMisses) ReadAgain();
+    }
+
+    /// <summary>Остров запустился раньше, чем служба уведомлений: сигнала, что она уже отвечает, не будет, а до первого ответа окошки показывала бы сама Windows.</summary>
+    async void ReadAgain()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(Math.Min(0.5 * Math.Pow(2, _misses++), 15)));
+        if (_isConnected && _entries is null) Read();
     }
 
     // ---- Фон: чтение ----
@@ -368,6 +379,14 @@ internal sealed class NotificationService : INotificationService, IDisposable
         }
         while (next < names.Length) _icons[names[next++]] = null;
         Publish(Access);
+
+        // Сразу после входа Windows знает ещё не все программы. Без второй попытки они остались бы без значка до перезапуска.
+        if (Setup.SignIn.CalmIn is not (> 0 and var rest) || !names.Any(IsBlank)) return;
+        await Task.Delay(TimeSpan.FromSeconds(rest));
+        _asked.ExceptWith(names.Where(IsBlank));
+        if (_isConnected) LoadIcons(late);
+
+        bool IsBlank(string name) => _icons.GetValueOrDefault(name) is null;
     }
 
     async void SaveLater()

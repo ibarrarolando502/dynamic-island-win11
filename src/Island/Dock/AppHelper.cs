@@ -102,9 +102,11 @@ static class AppHelper
     {
         uint process = WindowOwner.ProcessOf((HWND)window);
         string path = WindowOwner.PathOf(process) ?? "", id = path.Length > 0 ? path : WindowOwner.ImageOf(process) ?? $"process:{process}";
-        bool isExplorer = path.Equals(s_explorer, StringComparison.OrdinalIgnoreCase); // он закреплён почти у всех, и рядом с ним встал бы второй
+        bool isExplorer = IsExplorer(path); // он закреплён почти у всех, и рядом с ним встал бы второй
         return new(isExplorer ? AppCategories.Explorer : id, isExplorer ? L("Проводник", "File Explorer") : Path.GetFileNameWithoutExtension(id), path, null, path);
     }
+
+    public static bool IsExplorer(string? path) => s_explorer.Equals(path, StringComparison.OrdinalIgnoreCase);
 
     static readonly string s_explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 

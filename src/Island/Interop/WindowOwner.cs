@@ -128,6 +128,9 @@ static unsafe partial class WindowOwner
         return isKnown ? (long)start.dwHighDateTime << 32 | (uint)start.dwLowDateTime : null;
     }
 
+    /// <summary>Сколько секунд работает программа, чьё это окно; бесконечность, если Windows не говорит или часы успели перевести.</summary>
+    public static double AgeOf(HWND window) => StartOf(ProcessOf(window)) is { } start && (DateTime.UtcNow - DateTime.FromFileTimeUtc(start)).TotalSeconds is >= 0 and var age ? age : double.PositiveInfinity;
+
     /// <summary>Программа зависла, и вместо её окна Windows показывает его бледный снимок. Панели нужно само окно: снимок принадлежит уже не ей.</summary>
     public static HWND RealOf(HWND window)
     {

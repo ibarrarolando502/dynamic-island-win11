@@ -77,6 +77,8 @@ sealed class App : IDisposable
     const double NewsDelay = 20;
     /// <summary>Столько секунд после запуска остров висит сам по себе, прежде чем начать с подсказок.</summary>
     const double GreetDelay = 1.2;
+    /// <summary>Проводник падает в первые столько секунд после входа — скорее всего, поторопился остров.</summary>
+    const double EarlyTrouble = 180;
     /// <summary>Через столько секунд яркость монитора спрашивают заново: её могли поменять кнопками на нём самом, а он об этом не сообщает.</summary>
     const double BrightnessMemory = 60;
     const double Never = double.PositiveInfinity;
@@ -122,6 +124,7 @@ sealed class App : IDisposable
     readonly List<(AppNotification Item, double At)> _told = []; // о чём остров сказал или вот-вот скажет; только последние
     AppNotification? _awaited; // ждёт ответа: звонок, будильник
     bool _isOverdue; // окошко Windows не уходит, а что в нём, ещё не известно
+    bool _hasCheckedTask; // задание планировщика при этом запуске уже проверено
     readonly HashSet<uint> _silenced = []; // от этих звонков остров спрятали, и сам он с ними больше не выйдет
     double _saidAt = double.NegativeInfinity, _chatAt = double.NegativeInfinity; // когда его показали; с каких пор видно этого человека
     bool _showsNotifications;
@@ -228,7 +231,11 @@ sealed class App : IDisposable
         };
 
         _toasts = new(loop);
-        if (!isDemo) _taskbar = new(loop);
+        if (!isDemo)
+        {
+            _taskbar = new(loop);
+            _taskbar.ExplorerKeepsFalling += OnExplorerFalling;
+        }
         _windows = new();
         _windows.Changed += Refresh;
         _windows.ForegroundChanged += _window.BringToTop;
@@ -676,6 +683,7 @@ sealed class App : IDisposable
         _showsNotifications = _settings.ShowNotifications;
         SetDock(_isDemo ? Environment.GetCommandLineArgs().Contains("--dock") : _settings.OwnTaskbar);
         _dock?.ReadSettings();
+        KeepEarlyStart();
         TakeKeys();
         _services.Calendar.Reload();
         _services.Holidays.Reload();
@@ -706,8 +714,33 @@ sealed class App : IDisposable
     void TurnDock(bool isOn)
     {
         if (!_isDemo) _settings.OwnTaskbar = isOn;
+        KeepEarlyStart();
         // Просит об этом обычно сама панель, и закончить она должна раньше, чем исчезнет.
         SynchronizationContext.Current!.Post(_ => SetDock(isOn), null);
+    }
+
+    /// <summary>Рядом со своей панелью проводник падает раз за разом. Рабочий стол важнее: панель Windows возвращается, а решать, пробовать ли ещё, человеку.</summary>
+    void OnExplorerFalling()
+    {
+        Log.Write("панель", $"проводник падает, от входа {Setup.SignIn.Age:0} с: панель Windows возвращена");
+        if (Setup.SignIn.Age < EarlyTrouble) _settings.LateStart = Setup.Installer.Version;
+        TurnDock(false);
+        Say(new(PeekKind.TaskbarReturned, L("Панель Windows вернулась", "The Windows taskbar is back"), L("Проводник закрылся дважды подряд. Включить панель острова снова можно в настройках", "File Explorer crashed twice in a row. You can turn the island taskbar on again in settings")));
+    }
+
+    /// <summary>
+    /// Со своей панелью остров запускается раньше остальных программ, см. <see cref="Setup.SignIn"/>. Задание для этого заводит и убирает помощник: библиотека планировщика осталась бы у острова в памяти.
+    /// </summary>
+    void KeepEarlyStart()
+    {
+        if (_isDemo) return;
+        string? wanted = Setup.SignIn.Wanted(_settings);
+        // Запустил обычный автозапуск, хотя успеть должно было задание: возможно, его убрали или выключили.
+        string[] words = _hasCheckedTask ? [] : Environment.GetCommandLineArgs();
+        bool isLate = wanted is not null && words.Contains(Setup.SignIn.StartupArgument);
+        if (!_hasCheckedTask) Log.Write("запуск", $"от входа {Setup.SignIn.Age:0.00} с, запустили: {(words.Contains(Setup.SignIn.EarlyArgument) ? "посредник" : words.Contains(Setup.SignIn.StartupArgument) ? "автозапуск" : "человек")}");
+        _hasCheckedTask = true;
+        if ((wanted != _settings.EarlyStart || isLate) && !Setup.SignIn.IsForeign(_settings)) Task.Run(() => Helper.Start(Setup.SignIn.SyncArgument)?.Dispose());
     }
 
     /// <summary>
@@ -809,7 +842,7 @@ sealed class App : IDisposable
         if (!_isDemo && peek.Kind == PeekKind.Reminder) AlarmSound.PlayReminder();
     }
 
-    bool CanHoldPeek(double now) => _peek.Kind is PeekKind.Notification or PeekKind.Updated && now - _window.TouchedAt < ReadingTime;
+    bool CanHoldPeek(double now) => _peek.Kind is PeekKind.Notification or PeekKind.Updated or PeekKind.TaskbarReturned && now - _window.TouchedAt < ReadingTime;
 
     View ViewFor(IslandMode mode)
     {

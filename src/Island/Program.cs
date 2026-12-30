@@ -79,6 +79,21 @@ static class Program
             return;
         }
 
+        // Планировщик Windows запускает остров раньше остальных программ, см. SignIn.
+        if (args is [Setup.SignIn.Argument])
+        {
+            Log.Start("посредник");
+            Setup.SignIn.Serve();
+            return;
+        }
+
+        if (args is [Setup.SignIn.SyncArgument])
+        {
+            Log.Start("помощник");
+            Setup.SignIn.Sync();
+            return;
+        }
+
         // Настройки — отдельное окно со своим процессом, см. Preferences.
         if (args is [Preferences.SettingsApp.Argument, .. var page])
         {
@@ -97,14 +112,21 @@ static class Program
         // --demo показывает все состояния на вымышленных данных и ничего не меняет в системе.
         bool isDemo = args.Contains("--demo");
         using var single = new Mutex(true, isDemo ? Name + ".Demo" : Name, out bool isFirst);
+        bool isEarly = args.Contains(Setup.SignIn.EarlyArgument), isByPerson = !isEarly && !args.Contains(Setup.SignIn.StartupArgument);
         if (!isFirst)
         {
-            Signals.Send(Signal.Show);
+            if (isByPerson) Signals.Send(Signal.Show);
             return;
         }
+        if (!isByPerson && Setup.Installer.IsWorking) return; // остров как раз обновляется, и запустит его сам установщик
 
-        // Скачанное в прошлый раз: поставить его проще всего сейчас, пока острова ещё нет на экране.
-        if (!isDemo && Setup.Updates.IsPossible && new Settings.AppSettings().UpdatesItself && Setup.Updates.Install()) return;
+        // Скачанное в прошлый раз: поставить его проще всего сейчас, пока острова ещё нет на экране. Но сразу после входа человек увидел бы вместо своей панели прежнюю, и тогда оно ждёт, пока он отойдёт.
+        if (!isDemo && Setup.Updates.IsPossible && (!isEarly || Setup.Updates.IsOverdue) && new Settings.AppSettings().UpdatesItself && Setup.Updates.Install())
+        {
+            // Пока установщик не взялся за дело, место острова занято: иначе сюда вклинился бы автозапуск, и прежняя версия не дала бы себя заменить.
+            for (double until = Core.Clock.Now + 10; !Setup.Installer.IsWorking && Core.Clock.Now < until;) Thread.Sleep(20);
+            return;
+        }
 
         // Свои части программа подгружает из этого файла и посреди работы. Пока он открыт, его не переименовать и не перенести.
         using var file = File.OpenHandle(Environment.ProcessPath!);

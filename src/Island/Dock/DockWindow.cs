@@ -148,8 +148,9 @@ sealed unsafe class DockWindow : IDisposable
     /// <summary>
     /// Делает панель активной: в ней открыли меню. Только так и узнают, что щёлкнули мимо него, где бы это ни случилось, и Escape тоже достаётся ему. Возвращает всё <see cref="GiveFocusBack"/>.
     /// </summary>
-    /// <returns>false, если Windows не позволила или если экран целиком отдан игре: она от этого свернулась бы.</returns>
-    public bool Activate() => IsActive || !Games.IsExclusive && TakeFocus();
+    /// <param name="isCalled">Позвали из самой игры, клавишей.</param>
+    /// <returns>false, если Windows не позволила или если экран целиком отдан игре: она от этого свернулась бы. Но на Win она сворачивается и у самой Windows.</returns>
+    public bool Activate(bool isCalled = false) => IsActive || (isCalled || !Games.IsExclusive) && TakeFocus();
 
     /// <summary>Больше не печатают, но меню ещё открыто, и активной панель остаётся.</summary>
     public void StopTyping() => _isTyping = false;

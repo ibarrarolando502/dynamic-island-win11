@@ -68,13 +68,27 @@ internal sealed class AppSettings
     }
 
     /// <summary>Какой файл Windows запускает после входа; null, если никакой.</summary>
-    public string? Startup => Read(RunKey, RunValue) is string command && (Read(ApprovedKey, RunValue) is not byte[] { Length: > 0 } mark || mark[0] % 2 == 0) ? command.Trim().Trim('"') : null;
+    public string? Startup => Read(RunKey, RunValue) is string command && (Read(ApprovedKey, RunValue) is not byte[] { Length: > 0 } mark || mark[0] % 2 == 0) ? SignInTask.ProgramOf(command) : null;
 
     /// <param name="program">null — ничего не запускать.</param>
     public void SetStartup(string? program)
     {
-        Write(RunKey, RunValue, program is null ? null : $"\"{program}\"");
+        Write(RunKey, RunValue, program is null ? null : $"\"{program}\" {Setup.SignIn.StartupArgument}");
         Write(ApprovedKey, RunValue, null); // иначе прежний запрет остался бы в силе
+    }
+
+    /// <summary>Что запускает задание планировщика, см. <see cref="Setup.SignIn"/>; null, если задания нет.</summary>
+    public string? EarlyStart
+    {
+        get => Read(Key, nameof(EarlyStart)) as string;
+        set => Write(Key, nameof(EarlyStart), value);
+    }
+
+    /// <summary>Версия, у которой ранний запуск не задался: проводник падал, пока собирал свою панель. Она больше не торопится, а следующая попробует снова.</summary>
+    public string? LateStart
+    {
+        get => Read(Key, nameof(LateStart)) as string;
+        set => Write(Key, nameof(LateStart), value);
     }
 
     /// <summary>Согласие читать уведомления других программ. У обычной программы Windows его не спрашивает, поэтому спрашивает и помнит сам остров.</summary>

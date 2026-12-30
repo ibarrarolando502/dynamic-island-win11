@@ -34,6 +34,7 @@ static class Updates
     /// <summary>Больше этого установщик не бывает, и дольше этого его не ждут.</summary>
     const long MaxSize = 256 << 20;
     const int DownloadMinutes = 30;
+    const int OverdueDays = 3;
 
     static readonly string s_folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Program.Name, "update");
     static readonly string s_setup = Path.Combine(s_folder, SetupName), s_note = Path.Combine(s_folder, NoteName);
@@ -73,11 +74,7 @@ static class Updates
     public static bool Install()
     {
         if (!File.Exists(s_setup) || ReadNote() is not { } update || update.Version <= Current) return false;
-        if (Mutex.TryOpenExisting(SetupApp.MutexName, out var busy))
-        {
-            busy.Dispose(); // установщик уже открыт: второй сразу закрылся бы, ничего не сделав
-            return false;
-        }
+        if (SetupApp.IsRunning) return false; // второй сразу закрылся бы, ничего не сделав
         try
         {
             if (HashOf(s_setup) != update.Hash) return false; // компьютер выключился, не успев дописать файл
@@ -99,6 +96,9 @@ static class Updates
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
     }
+
+    /// <summary>Скачанное лежит уже несколько дней: минуты, когда за компьютером никого нет, за это время не нашлось.</summary>
+    public static bool IsOverdue => File.Exists(s_setup) && DateTime.UtcNow - File.GetLastWriteTimeUtc(s_setup) > TimeSpan.FromDays(OverdueDays); // описание переписывается при каждой проверке, а установщик — нет
 
     /// <summary>Убирает установщик, который уже сделал своё дело.</summary>
     public static void Forget()

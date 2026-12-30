@@ -216,8 +216,6 @@ public interface IWinKeys
 {
     /// <summary>Хочет ли этого человек.</summary>
     bool IsOn { set; }
-    /// <summary>Идёт игра: в ней клавиши никто не слушает.</summary>
-    bool IsSuspended { set; }
     event Action<WinWish>? Pressed;
     /// <summary>Открылся «Пуск» Windows, хотя должен был свой: ловушку пора поставить заново.</summary>
     void Renew();

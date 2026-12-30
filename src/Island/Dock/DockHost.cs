@@ -54,7 +54,11 @@ sealed class DockHost : IDisposable
         _refresh = loop.CreateAlarm(Refresh);
         _arrange = loop.CreateAlarm(_ => Arrange());
         _forget = loop.CreateAlarm(_ => _retired = null);
-        _prepareStart = loop.CreateAlarm(_ => _bars.Find(bar => bar.IsMain)?.PrepareStart());
+        _prepareStart = loop.CreateAlarm(_ =>
+        {
+            Services.Keys.Renew(); // при входе в Windows компьютеру бывает не до нас, и ловушку она могла снять
+            _bars.Find(bar => bar.IsMain)?.PrepareStart();
+        });
         IsTransparent = WindowsLook.IsTransparent;
         Choice = new(_settings.QuickLayout, _settings.QuickItems);
         services.Apps.Changed += Refresh;
@@ -228,13 +232,23 @@ sealed class DockHost : IDisposable
             Refresh();
             return;
         }
-        _retired = (_retired, _bars.ToArray());
+        var before = _bars.ToArray();
+        _retired = (_retired, before);
         _forget.Due = Clock.Now + RetiredTime;
-        foreach (var bar in _bars) bar.Dispose();
+        // Игру со своим разрешением «Пуск» сворачивает, и экран меняется уже под ним: тогда он открывается снова, на новой панели.
+        bool? opened = Array.Find(before, bar => bar.IsMain)?.Opened;
+        if (opened is null) foreach (var bar in before) bar.Dispose();
         _bars.Clear();
         _isStale = false;
         foreach (var (monitor, _, _) in monitors) _bars.Add(new(this, monitor));
-        _prepareStart.Due = Clock.Now + StartDelay;
+        if (opened is { } isStart)
+        {
+            var main = _bars.Find(bar => bar.IsMain);
+            main?.TakeFocus(); // от прежней прямо к новой: чужому окну Windows её потом не отдала бы обратно
+            foreach (var bar in before) bar.Dispose();
+            main?.Toggle(isStart);
+        }
+        _prepareStart.Due = Clock.Now + Math.Max(StartDelay, Setup.SignIn.CalmIn);
         Log.Write("панель", $"экранов: {_bars.Count}");
         Refresh();
     }
@@ -270,7 +284,6 @@ sealed class DockHost : IDisposable
         double next = Never;
         foreach (var bar in _bars) next = Math.Min(next, bar.Update(now));
         _refresh.Due = next;
-        Services.Keys.IsSuspended = _bars.Exists(bar => bar.IsGameOn);
         Services.Apps.ReadsTitles = _bars.Exists(bar => bar.ShowsWindows);
         Services.Mixer.Watch(_bars.Exists(bar => bar.NeedsMixer));
         bool isWifi = IsOn(RadioKind.Wifi), isBluetooth = IsOn(RadioKind.Bluetooth);

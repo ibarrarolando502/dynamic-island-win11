@@ -4,6 +4,7 @@ using Island.Core.Dock;
 using Island.Interop;
 using Windows.Win32;
 using Windows.Win32.Foundation;
+using Windows.Win32.System.Threading;
 using Windows.Win32.UI.Input.KeyboardAndMouse;
 using Windows.Win32.UI.WindowsAndMessaging;
 
@@ -12,7 +13,7 @@ namespace Island.Dock;
 /// <summary>
 /// Win открывает свой «Пуск», Win+S — свой поиск. Обычным сочетанием их не занять: и то и другое Windows оставляет себе, поэтому о нажатиях узнаёт ловушка клавиатуры.
 /// Саму Win она не задерживает: в нужный миг вставляет ничего не значащую клавишу, и Windows считает, что было сочетание. А занято это сочетание невидимым окном панели, и вместе с ним приходит право стать активной.
-/// Набранного ловушка не помнит и не записывает: её занимают только Win и S. Пока впереди программа с правами администратора, Windows о клавишах не рассказывает, и открывается её собственный «Пуск».
+/// Набранного ловушка не помнит и не записывает: её занимают только Win и S. Стоит она и в играх, поэтому её поток важнее всех обычных: игра, занявшая все ядра, не должна ждать ответа на каждую клавишу. Пока впереди программа с правами администратора, Windows о клавишах не рассказывает, и открывается её собственный «Пуск».
 /// </summary>
 sealed unsafe class WinKeys : IWinKeys, IDisposable
 {
@@ -29,7 +30,7 @@ sealed unsafe class WinKeys : IWinKeys, IDisposable
     readonly ShellMessages _shell;
     Thread? _thread;
     uint _threadId;
-    bool _isOn, _isSuspended;
+    bool _isOn;
 
     public WinKeys(ShellMessages shell)
     {
@@ -48,16 +49,6 @@ sealed unsafe class WinKeys : IWinKeys, IDisposable
         }
     }
 
-    public bool IsSuspended
-    {
-        set
-        {
-            if (value == _isSuspended) return;
-            _isSuspended = value;
-            Arrange();
-        }
-    }
-
     void OnHotkey(int id)
     {
         if (_thread is not null && id is HotkeyId or HotkeyId + 1) Pressed?.Invoke(id == HotkeyId ? WinWish.Start : WinWish.Search);
@@ -65,9 +56,8 @@ sealed unsafe class WinKeys : IWinKeys, IDisposable
 
     void Arrange()
     {
-        bool isNeeded = _isOn && !_isSuspended;
-        if (isNeeded == _thread is not null) return;
-        if (!isNeeded)
+        if (_isOn == _thread is not null) return;
+        if (!_isOn)
         {
             Stop();
             return;
@@ -79,7 +69,7 @@ sealed unsafe class WinKeys : IWinKeys, IDisposable
             return; // без него свой «Пуск» не стал бы активным: пусть открывается тот, что у Windows
         }
         using var ready = new ManualResetEventSlim();
-        _thread = new(() => Run(ready), 128 * 1024) { IsBackground = true, Name = "WinKeys", Priority = ThreadPriority.Highest };
+        _thread = new(() => Run(ready), 128 * 1024) { IsBackground = true, Name = "WinKeys" };
         _thread.Start();
         ready.Wait();
         Log.Write("клавиши", $"Win и Win+S открывают свои меню");
@@ -115,6 +105,7 @@ sealed unsafe class WinKeys : IWinKeys, IDisposable
         MSG message;
         PInvoke.PeekMessage(&message, default, 0, 0, PEEK_MESSAGE_REMOVE_TYPE.PM_NOREMOVE); // заводит очередь потока
         _threadId = PInvoke.GetCurrentThreadId();
+        PInvoke.SetThreadPriority(PInvoke.GetCurrentThread(), THREAD_PRIORITY.THREAD_PRIORITY_TIME_CRITICAL);
         var hook = Set();
         ready.Set();
         while (PInvoke.GetMessage(&message, default, 0, 0) > 0)

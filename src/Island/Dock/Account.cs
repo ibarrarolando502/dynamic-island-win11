@@ -43,14 +43,15 @@ static unsafe class Account
     {
         get
         {
-            s_id ??= Id();
-            return s_id.Length > 0 && Registry.GetValue($@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{s_id}", "Image96", null) is string path && File.Exists(path) ? path : "";
+            return Sid.Length > 0 && Registry.GetValue($@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\AccountPicture\Users\{Sid}", "Image96", null) is string path && File.Exists(path) ? path : "";
         }
     }
 
     static string? s_id;
 
-    /// <summary>SID пользователя: под ним Windows и хранит адреса картинок.</summary>
+    /// <summary>SID пользователя: под ним Windows и хранит адреса картинок. Пусто, если она его не говорит.</summary>
+    public static string Sid => s_id ??= Id();
+
     static string Id()
     {
         HANDLE token;

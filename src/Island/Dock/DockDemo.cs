@@ -479,7 +479,6 @@ static class DockDemo
     sealed class Keys : IWinKeys
     {
         public bool IsOn { set { } }
-        public bool IsSuspended { set { } }
         public event Action<WinWish>? Pressed { add { } remove { } }
         public void Renew() { }
     }

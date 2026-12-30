@@ -142,7 +142,7 @@ sealed class DockBar : IDockCarrier, IDisposable
     public double Update(double now)
     {
         bool isFlyoutHere = _host.FlyoutMonitor == Monitor, isCovered = _watcher.IsCovered || _watcher.IsFullscreen;
-        _model.SetHidden(_watcher.IsFullscreen && Games.IsGame(_watcher.Fullscreen));
+        _model.SetHidden(IsGameOn);
         _model.SetCovered(isCovered, now, _watcher.IsFullscreen);
         if (now >= _openAt) OpenHovered(now);
         if (now >= _askBrightnessAt)
@@ -432,13 +432,17 @@ sealed class DockBar : IDockCarrier, IDisposable
     /// <summary>
     /// Меню открыли щелчком, и, как любое другое, оно ждёт: пока в нём не выберут, не щёлкнут мимо или не нажмут Escape. О щелчке мимо панель узнаёт потому, что активной она быть перестаёт.
     /// </summary>
-    void Pin() => _isPinned = _popup.IsOpen && _isMenu && _window.Activate();
+    void Pin() => _isPinned = _popup.IsOpen && _isMenu && _window.Activate(_model.IsCalled);
 
-    /// <summary>Активным стало другое окно. Обычно это щелчок мимо, и меню закрывается сразу. Но если курсор на нём, окно сменилось само, или это программа открыла меню своего значка: тогда ждут, пока курсор уйдёт.</summary>
+    /// <summary>
+    /// Активным стало другое окно. Обычно это щелчок мимо, и меню закрывается сразу. Но если курсор на нём, окно сменилось само, или это программа открыла меню своего значка: тогда ждут, пока курсор уйдёт.
+    /// Над игрой его не дождаться: вернувшись вперёд, она держит курсор посередине экрана, как раз под «Пуском».
+    /// </summary>
     void OnDeactivated()
     {
         if (!_isPinned) return;
         _isPinned = false;
+        if (_model.IsCalled && !ShowsTray) _model.Dismiss();
         if (_pointer is not { } point || !IsOverCard(point)) _closeAt = Clock.Now;
         _host.Refresh();
     }
@@ -491,7 +495,18 @@ sealed class DockBar : IDockCarrier, IDisposable
     public void PrepareStart() => _host.Services.Start.Prepare(StartPage.RowSide(_painter), StartPage.TileSide(_painter));
 
     /// <summary>На этом экране идёт игра.</summary>
-    public bool IsGameOn => _model.Mode == DockMode.Hidden;
+    /// <summary>На этом экране идёт игра.</summary>
+    bool IsGameOn => _watcher.IsFullscreen && Games.IsGame(_watcher.Fullscreen);
+
+    /// <summary>Открыт ли «Пуск» (true) или поиск (false); null, если ни то ни другое или если человек уже занят другим окном.</summary>
+    public bool? Opened => _window.IsActive && _popup.Card is SearchCard card ? card.IsStart : null;
+
+    /// <summary>Берёт клавиатуру: сейчас здесь откроют «Пуск» или поиск.</summary>
+    public void TakeFocus()
+    {
+        _window.Show(true);
+        _window.Activate(isCalled: true);
+    }
 
     /// <summary>Просят клавишей: открытое ею же и закрывается, а другую карточку «Пуск» или поиск сменяет.</summary>
     public void Toggle(bool isStart)
@@ -500,7 +515,10 @@ sealed class DockBar : IDockCarrier, IDisposable
         Close(Clock.Now);
         if (!isSame)
         {
-            _window.Activate(); // раньше, чем карточка собрана: печатать начинают сразу, и первые буквы достались бы прежней программе
+            _model.SetHidden(IsGameOn); // панель могли собрать только что, и об игре она ещё не слышала
+            _model.Call(Clock.Now);
+            _window.Show(true); // в игре её на экране не было
+            _window.Activate(_model.IsCalled); // раньше, чем карточка собрана: печатать начинают сразу, и первые буквы достались бы прежней программе
             OpenSearch(isStart);
         }
         _host.Refresh();

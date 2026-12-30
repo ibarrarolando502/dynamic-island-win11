@@ -4,7 +4,7 @@ namespace Island.Core;
 public enum CardKind { Player, Calendar, Timer, Files, Notifications, Favorites, System, /// <summary>Подсказки при первом запуске.</summary>
     Tips }
 
-public enum PeekKind { Notification, Reminder, Updated, FilesRefused, FilesDone, FilesFailed, Microphone, SoundDevice, Brightness }
+public enum PeekKind { Notification, Reminder, Updated, FilesRefused, FilesDone, FilesFailed, Microphone, SoundDevice, Brightness, TaskbarReturned }
 
 /// <summary>Короткое сообщение на свёрнутом острове: крупнее индикатора громкости, но меньше карточки.</summary>
 /// <param name="Icon">Фотография отправителя или значок программы; без картинки рисуется значок по <paramref name="Kind"/>.</param>

@@ -70,10 +70,18 @@ sealed class MixerService : IMixerService, IDisposable
     async void Ask(string[] ids)
     {
         foreach (string id in ids) _looks[id] = null;
+        double rest = Setup.SignIn.CalmIn;
         var answers = await AppHelper.ProgramsAsync(ids, _iconSize);
-        if (_isDisposed || answers is null) return;
-        for (int i = 0; i < ids.Length; i++) _looks[ids[i]] = answers.ElementAtOrDefault(i);
-        Publish();
+        if (_isDisposed) return;
+        if (answers is not null)
+        {
+            for (int i = 0; i < ids.Length; i++) _looks[ids[i]] = answers.ElementAtOrDefault(i);
+            Publish();
+        }
+        if (rest == 0) return;
+        // Сразу после входа Windows знает ещё не все программы. О тех, кого она не нарисовала, спросят снова, когда она соберётся.
+        await Task.Delay(TimeSpan.FromSeconds(rest));
+        foreach (string id in ids) if (_looks.GetValueOrDefault(id)?.Icon is null) _looks.Remove(id);
     }
 
     /// <returns>Изменилось ли что-нибудь.</returns>

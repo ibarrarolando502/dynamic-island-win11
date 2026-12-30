@@ -56,9 +56,16 @@ static class Installer
 
     // ---- Установка ----
 
+    /// <summary>Пока он есть, файл программы меняют или удаляют.</summary>
+    const string WorkMutex = Program.Name + ".Installing";
+
+    /// <summary>Меняют ли файл программы прямо сейчас. Окно установщика, в котором ещё не ответили, не в счёт.</summary>
+    public static bool IsWorking => SetupApp.IsHeld(WorkMutex);
+
     /// <param name="report">Доля готового, 0..1.</param>
     public static void Install(bool startsWithWindows, bool hasDesktopLink, Action<double> report)
     {
+        using var work = new Mutex(false, WorkMutex);
         CloseIsland();
         report(0.1);
         Copy(part => report(0.1 + 0.7 * part));
@@ -179,9 +186,12 @@ static class Installer
     /// <param name="withData">Вместе с событиями, любимыми треками и настройками.</param>
     public static void Uninstall(bool withData)
     {
+        using var work = new Mutex(false, WorkMutex);
         CloseIsland();
         Dock.SystemTaskbar.RestoreForGood();
-        new AppSettings().SetStartup(null);
+        new AppSettings { EarlyStart = null }.SetStartup(null);
+        try { SignIn.Remove(); }
+        catch (Exception e) { Interop.Log.Write("запуск", $"задание планировщика осталось: {Interop.Log.Describe(e)}"); } // без программы оно ничего не запустит
         PutLink(Environment.SpecialFolder.Programs, isWanted: false);
         PutLink(Environment.SpecialFolder.DesktopDirectory, isWanted: false);
         Registry.CurrentUser.DeleteSubKeyTree(AppsKey, throwOnMissingSubKey: false);

@@ -17,7 +17,7 @@ sealed class TaskbarPage : PreferencePage
 
         var main = AddGroup(L("Панель задач", "Taskbar"));
         AddSwitch(main, L("Своя панель вместо панели Windows", "Island taskbar instead of the Windows one"), L("Под развёрнутым окном уходит вниз и возвращается к курсору", "Slides away under a maximized window and returns to the pointer"), () => settings.OwnTaskbar, value => settings.OwnTaskbar = value).Tag("BETA");
-        AddSwitch(main, L("Клавиша Win открывает «Пуск» этой панели", "The Win key opens this taskbar's Start"), L("А Win+S — её поиск. В играх на весь экран клавиши остаются как были", "And Win+S opens its search. Full-screen games keep the keys as they were"), () => settings.CatchesWin, value => settings.CatchesWin = value);
+        AddSwitch(main, L("Клавиша Win открывает «Пуск» этой панели", "The Win key opens this taskbar's Start"), L("А Win+S — её поиск. И поверх игры тоже", "And Win+S opens its search. Over a game too"), () => settings.CatchesWin, value => settings.CatchesWin = value);
 
         var buttons = AddGroup(L("Кнопки на панели", "Buttons on it"));
         _search = AddButton(DockButton.Search, L("Значок поиска", "Search icon"), "");

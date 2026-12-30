@@ -463,6 +463,7 @@ sealed class PeekView : View
         PeekKind.Microphone => peek.Text.Length > 0 ? Icons.MicrophoneOff : Icons.Microphone,
         PeekKind.SoundDevice => Icons.For(peek.Device),
         PeekKind.Brightness => Icons.Brightness,
+        PeekKind.TaskbarReturned => Icons.Failed,
         _ => Icons.Bell,
     };
 

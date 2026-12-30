@@ -2,7 +2,7 @@ namespace Island.Core.Dock;
 
 public enum DockMode
 {
-    /// <summary>Панели на экране нет вовсе: на нём идёт игра.</summary>
+    /// <summary>Панели на экране нет вовсе: на нём идёт игра. Позвать её оттуда можно только клавишей, см. <see cref="DockModel.Call"/>.</summary>
     Hidden,
     /// <summary>Панель ушла вниз за край экрана и ждёт там курсор.</summary>
     Tucked,
@@ -32,6 +32,8 @@ public sealed class DockModel
     bool _isHidden, _isCovered, _isFullscreen, _isHeld, _isOut = true;
     double _revealAt = Never, _hideAt = Never;
 
+    bool IsAway => _isHidden && !IsCalled;
+
     public DockMode Mode { get; private set; } = DockMode.Out;
 
     /// <summary>Когда режим может смениться сам по себе, без нового события.</summary>
@@ -40,11 +42,27 @@ public sealed class DockModel
     /// <summary>Курсор над панелью или у края, за которым она спрятана.</summary>
     public bool IsPointerOver { get; private set; }
 
+    /// <summary>Панель вышла поверх игры: в ней нажали Win.</summary>
+    public bool IsCalled { get; private set; }
+
+    /// <summary>На экране идёт игра.</summary>
     public void SetHidden(bool isHidden)
     {
         _isHidden = isHidden;
-        if (isHidden) (IsPointerOver, _revealAt) = (false, Never);
+        if (!isHidden) IsCalled = false; // дальше панель на своём месте и так
+        if (IsAway) (IsPointerOver, _revealAt) = (false, Never);
     }
+
+    /// <summary>В игре нажали Win: панель выходит вместе с «Пуском» и вместе с ним уходит. Без игры звать её незачем.</summary>
+    public void Call(double now)
+    {
+        if (!_isHidden) return;
+        IsCalled = true;
+        Reveal(now);
+    }
+
+    /// <summary>Игра снова впереди: панель уходит сразу, не дожидаясь курсора. Его держит игра, и сам он не уйдёт.</summary>
+    public void Dismiss() => IsCalled = false;
 
     /// <summary>На месте панели окно, которое занимает экран целиком.</summary>
     /// <param name="isFullscreen">И показывают его во весь экран, без рамки и заголовка.</param>
@@ -68,7 +86,7 @@ public sealed class DockModel
 
     public void PointerEnter(double now)
     {
-        if (_isHidden || IsPointerOver) return;
+        if (IsAway || IsPointerOver) return;
         IsPointerOver = true;
         _hideAt = Never;
         if (!_isOut) _revealAt = now + (_isFullscreen ? FullscreenRevealDelay : RevealDelay);
@@ -84,7 +102,7 @@ public sealed class DockModel
     /// <summary>Щёлкнули у края, за которым она спрятана, или позвали её клавишей: ждать нечего.</summary>
     public void Reveal(double now)
     {
-        if (_isHidden) return;
+        if (IsAway) return;
         (_isOut, _revealAt) = (true, Never);
         HideIn(GlanceDuration, now);
     }
@@ -98,7 +116,7 @@ public sealed class DockModel
     public DockMode Update(double now)
     {
         if (now >= _revealAt) (_isOut, _revealAt) = (true, Never);
-        if (now >= _hideAt) (_isOut, _hideAt) = (false, Never);
-        return Mode = _isHidden ? DockMode.Hidden : _isOut ? DockMode.Out : DockMode.Tucked;
+        if (now >= _hideAt) (_isOut, _hideAt, IsCalled) = (false, Never, false);
+        return Mode = IsAway ? DockMode.Hidden : _isOut ? DockMode.Out : DockMode.Tucked;
     }
 }

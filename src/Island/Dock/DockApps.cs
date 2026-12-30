@@ -28,13 +28,16 @@ sealed class DockApps : IDockApps, IDisposable
     const double FlashTime = 1.2;
     /// <summary>Столько секунд второй щелчок по значку ничего не запускает: программа, которую только что запустили, ещё не показала окна, а щелкнуть дважды рука привыкла.</summary>
     const double LaunchTime = 1.5;
+    /// <summary>Сразу после входа Windows отдаёт не все значки. Первый раз переспросить через столько секунд, а потом каждый раз вдвое позже.</summary>
+    const double FirstPatience = 2;
     const string Start = "shell:AppsFolder";
 
     static DockApps? s_instance;
 
     readonly MessageLoop _loop;
     readonly ShellMessages _shell;
-    readonly MessageLoop.Alarm _look;
+    readonly MessageLoop.Alarm _look, _again;
+    double _patience = FirstPatience;
     readonly PinsWatcher _watcher = new();
     readonly HWINEVENTHOOK _cloaks, _foreground;
     readonly DockRow _row = new();
@@ -59,6 +62,7 @@ sealed class DockApps : IDockApps, IDisposable
         s_instance = this;
         (_loop, _shell) = (loop, shell);
         _look = loop.CreateAlarm(Look);
+        _again = loop.CreateAlarm(_ => LoadPins());
         _shell.Received += OnMessage;
         // Окна на другом рабочем столе и уснувшие программы Windows не закрывает, а только скрывает, и сообщений оболочки об этом нет.
         _cloaks = Hook(PInvoke.EVENT_OBJECT_CLOAKED, PInvoke.EVENT_OBJECT_UNCLOAKED);
@@ -113,7 +117,10 @@ sealed class DockApps : IDockApps, IDisposable
         int asked = ++_pinsAsked;
         var windows = await AppHelper.PinsAsync(_iconSize);
         if (_isDisposed || asked != _pinsAsked) return; // спросили ещё раз, и этот ответ уже старый
-        if (windows is not null && _own.Meet([.. windows.Select(app => new TaskbarPin(app.Id, app.Name, app.Launch, app.File))]))
+        // Сразу после входа Windows знает ещё не все программы. То, чего она не назвала, человек не откреплял: сверяются с ней, когда она соберётся.
+        double rest = Setup.SignIn.CalmIn;
+        if (rest > 0) _again.Due = Clock.Now + rest;
+        if (windows is not null && (rest == 0 || _own.Seen is null) && _own.Meet([.. windows.Select(app => new TaskbarPin(app.Id, app.Name, app.Launch, app.File))]))
         {
             Rename();
             SortPins(); // в Windows закрепили открытую: на панели она уже стоит, и место у неё остаётся
@@ -167,15 +174,18 @@ sealed class DockApps : IDockApps, IDisposable
         AppInfo[] blank = [.. (_pins ?? []).Where(pin => pin.Icon is null)];
         if (blank.Length == 0) return;
         var answers = await AppHelper.ProgramsAsync([.. blank.Select(pin => LaunchOf(pin) is var launch && launch.StartsWith(Start + '\\', StringComparison.OrdinalIgnoreCase) ? launch[(Start.Length + 1)..] : launch)], _iconSize);
-        if (_isDisposed || answers is null) return;
+        if (_isDisposed) return;
         bool isNew = false;
-        foreach (var (pin, answer) in blank.Zip(answers))
+        foreach (var (pin, answer) in blank.Zip(answers ?? []))
         {
             if (answer.Icon is null || !_drawn.TryGetValue(pin.Id, out var now) || now.Icon is not null) continue;
             _drawn[pin.Id] = pin with { Icon = answer.Icon };
             isNew = true;
         }
         if (isNew) ShowPins();
+        if (Setup.SignIn.CalmIn == 0 || _pins!.All(pin => pin.Icon is not null)) return;
+        _again.Due = Math.Min(_again.Due, Clock.Now + _patience); // Windows ещё собирает себя, и значок просто опоздал
+        _patience *= 2;
     }
 
     // ---- Окна ----
@@ -202,7 +212,11 @@ sealed class DockApps : IDockApps, IDisposable
                 _askAt.Remove(window);
                 if (!owner.Launch.StartsWith(Start) || !_known.ContainsKey(KeyOf(window))) again.Add(window); // программе из «Пуска», которая с тех пор имени не сменила, добавить нечего
             }
-            else if (_known.TryGetValue(KeyOf(window), out var app)) _owners[window] = app;
+            else if (_known.TryGetValue(KeyOf(window), out var app))
+            {
+                _owners[window] = app;
+                AskWhenCalm(window);
+            }
             else unknown.Add(window);
         }
         if (unknown.Count > 0) Ask(unknown, isFirst: true);
@@ -246,13 +260,20 @@ sealed class DockApps : IDockApps, IDisposable
             if (!PInvoke.IsWindow((HWND)window)) continue;
             var answer = answers?.ElementAtOrDefault(i);
             if (isFirst) _askAt[window] = Clock.Now + SecondLook;
-            else if (answer is null) continue;
+            else AskWhenCalm(window);
+            if (!isFirst && answer is null) continue;
             var app = answer ?? AppHelper.Guess(window); // помощник не справился, а без значка окно пропало бы из виду совсем
             if (_owners.Values.FirstOrDefault(known => known.Id == app.Id && (known.Icon, app.Icon) is ({ } a, { } b) && a.IsSame(b)) is { } same) app = app with { Icon = same.Icon } is var one && one == same ? same : one; // две одинаковые картинки не нужны, а файл программа иной раз называет только со второго раза, и по нему узнают закреплённую
             _owners[window] = app;
             if (answer is not null) _known[KeyOf(window)] = app;
         }
         LookSoon();
+    }
+
+    /// <summary>Сразу после входа Windows знает ещё не все программы, и окно могло достаться не той. Когда она соберётся, о нём спросят ещё раз.</summary>
+    void AskWhenCalm(nint window)
+    {
+        if (Setup.SignIn.CalmIn is > 0 and var rest) _askAt[window] = Clock.Now + rest;
     }
 
     /// <summary>Окна, которым место на панели, сверху вниз. Правила те же, что у панели Windows.</summary>
@@ -471,6 +492,7 @@ sealed class DockApps : IDockApps, IDisposable
     {
         (_isDisposed, s_instance) = (true, null);
         _loop.Remove(_look);
+        _loop.Remove(_again);
         _shell.Received -= OnMessage;
         PInvoke.UnhookWinEvent(_cloaks);
         PInvoke.UnhookWinEvent(_foreground);

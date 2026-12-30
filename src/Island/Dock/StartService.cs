@@ -122,6 +122,14 @@ sealed class StartService : IStartService, IDisposable
     /// <param name="pins">Закреплённые в самой Windows, если о них спрашивали.</param>
     void Take(IReadOnlyList<Found> programs, IReadOnlyList<Found>? pins)
     {
+        // Сразу после входа Windows знает ещё не все программы. Верно пока то, что запомнено, а учиться на таком списке нельзя: чего в нём нет, то сочли бы удалённым.
+        if (Setup.SignIn.CalmIn > 0)
+        {
+            if (!_isOpen) return;
+            if (_all.Count == 0) Show(programs);
+            FeedAll();
+            return;
+        }
         var before = Launches.Of(_all);
         bool isRenewed = _pins.Renew(programs, before); // раньше сверки: в Windows обновившаяся программа стоит уже под новым именем и закрепилась бы второй раз
         if (pins is not null) Meet(pins, programs, before);

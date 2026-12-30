@@ -117,6 +117,91 @@ public class DockModelTests
     }
 
     [Fact]
+    public void WinInAGameBringsTheBarWithTheMenu()
+    {
+        Play();
+        _model.Call(20);
+        Assert.True(_model.IsCalled);
+        _model.SetHeld(true, 20);
+        _model.SetHidden(true); // об игре панель напоминает себе при каждом обновлении
+        Assert.Equal(DockMode.Out, At(20));
+        Assert.Equal(DockMode.Out, At(500)); // «Пуск» открыт
+        _model.SetHeld(false, 500);
+        _model.SetHidden(true);
+        Assert.Equal(DockMode.Out, At(500 + DockModel.LeaveDelay / 2));
+        Assert.Equal(DockMode.Hidden, At(500 + DockModel.LeaveDelay));
+        Assert.False(_model.IsCalled);
+        _model.PointerEnter(502); // а курсору в игре она по-прежнему не отвечает
+        Assert.Equal(DockMode.Hidden, At(600));
+    }
+
+    /// <summary>Меню закрыли, а щёлкают по значку на самой панели.</summary>
+    [Fact]
+    public void CalledBarWaitsForThePointer()
+    {
+        Play();
+        _model.Call(20);
+        _model.SetHeld(true, 20);
+        _model.PointerEnter(21);
+        _model.SetHeld(false, 22);
+        _model.SetHidden(true);
+        Assert.True(_model.IsPointerOver);
+        Assert.Equal(DockMode.Out, At(60));
+        _model.PointerLeave(60);
+        Assert.Equal(DockMode.Hidden, At(60 + DockModel.LeaveDelay));
+    }
+
+    /// <summary>Меню не открылось: одна панель поверх игры висеть не должна.</summary>
+    [Fact]
+    public void CalledBarWithoutTheMenuLeavesItself()
+    {
+        Play();
+        _model.Call(20);
+        Assert.Equal(DockMode.Out, At(20));
+        Assert.Equal(DockMode.Hidden, At(20 + DockModel.GlanceDuration));
+    }
+
+    /// <summary>В игру вернулись по Alt+Tab, а курсор остался под открытым меню.</summary>
+    [Fact]
+    public void GameInFrontAgainDismissesTheBarAtOnce()
+    {
+        Play();
+        _model.Call(20);
+        _model.SetHeld(true, 20);
+        _model.PointerEnter(21);
+        _model.Dismiss();
+        _model.SetHidden(true);
+        Assert.Equal(DockMode.Hidden, At(22));
+        Assert.False(_model.IsPointerOver);
+        _model.SetHeld(false, 22);
+        Assert.Equal(DockMode.Hidden, At(40));
+        _model.Call(40); // и зовётся снова как ни в чём не бывало
+        Assert.Equal(DockMode.Out, At(40));
+    }
+
+    [Fact]
+    public void NextGameDoesNotSeeTheCalledBar()
+    {
+        Play();
+        _model.Call(20);
+        _model.SetHeld(true, 20);
+        _model.SetHidden(false);
+        Assert.Equal(DockMode.Out, At(21));
+        _model.SetHidden(true);
+        Assert.Equal(DockMode.Hidden, At(22));
+        _model.SetHidden(false);
+        _model.Call(23); // без игры звать незачем
+        Assert.False(_model.IsCalled);
+    }
+
+    void Play()
+    {
+        _model.SetCovered(true, 10, isFullscreen: true);
+        _model.SetHidden(true);
+        Assert.Equal(DockMode.Hidden, At(11));
+    }
+
+    [Fact]
     public void CalledByKeyLeavesItself()
     {
         Tuck();

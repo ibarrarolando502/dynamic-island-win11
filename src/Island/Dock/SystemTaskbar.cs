@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Island.Core;
+using Island.Core.Dock;
 using Island.Interop;
 using Island.Settings;
 using Island.Shell;
@@ -29,6 +30,15 @@ sealed unsafe class SystemTaskbar : IDisposable
     const double SearchStep = 0.015, SearchTime = 60;
     /// <summary>Через столько секунд ещё раз попросить проводник, который не ответил, вернуть всё как было.</summary>
     const double RetryStep = 1;
+    /// <summary>
+    /// Столько секунд новый проводник собирает свою панель: показывает её, прячет и двигает. Спрятать её можно и в это время, а просить о чём-то самого проводника рано:
+    /// у похожих программ он от просьбы об автоскрытии в эту минуту падал, запускался снова и снова падал.
+    /// </summary>
+    const double Building = 10;
+    /// <summary>Если панели на экране нет и через столько секунд, её прячет другая программа, и ждать больше нечего.</summary>
+    const double Built = 30;
+    /// <summary>Автоскрытия у проводника ещё не спрашивали: значит, и возвращать нечего. Для прежних выпусков, которые этого не знают, здесь записано, что его и не было.</summary>
+    const uint Unasked = 0x80000000;
 
     // Обработчик событий не принимает своего параметра, а при падении панель возвращают, не зная, кто её прятал.
     static SystemTaskbar? s_instance;
@@ -36,10 +46,11 @@ sealed unsafe class SystemTaskbar : IDisposable
     static Veil[] s_returning = []; // там, где самого острова нет: у сторожа и при удалении
 
     readonly SynchronizationContext _ui = SynchronizationContext.Current!;
-    readonly MessageLoop.Alarm _search;
-    double _searchUntil;
+    readonly MessageLoop.Alarm _search, _settle;
+    readonly ExplorerFalls _falls = new();
+    double _searchUntil, _settleUntil;
     bool? _isHiding; // null, пока не сказали: тогда неизвестно, что делать со следами прошлого сеанса
-    bool _isRecorded; // прежнее состояние записано, и панель можно прятать
+    bool _isRecorded; // записано, чью панель вернёт сторож, и её можно прятать
     volatile Veil[] _veils = [];
     ProcessEnd? _explorer;
     uint _thread;
@@ -47,6 +58,7 @@ sealed unsafe class SystemTaskbar : IDisposable
 
     Task _told = Task.CompletedTask;
     // Сторожа касаются только дела из очереди _told.
+    HANDLE _middleman; // запущен, но сторожа ещё не представил
     ProcessEnd? _guard;
     double _guardedAt;
 
@@ -54,7 +66,11 @@ sealed unsafe class SystemTaskbar : IDisposable
     {
         s_instance = this;
         _search = loop.CreateAlarm(Look);
+        _settle = loop.CreateAlarm(Settle);
     }
+
+    /// <summary>Проводник упал дважды подряд. Виноват остров или нет, панель пора вернуть.</summary>
+    public event Action? ExplorerKeepsFalling;
 
     /// <summary>Сказать нужно при каждом запуске, даже если панель прятать не надо: false убирает следы сеанса, который оборвался вместе с компьютером.</summary>
     public bool IsHiding
@@ -67,10 +83,11 @@ sealed unsafe class SystemTaskbar : IDisposable
             _isRecorded = false;
             if (value)
             {
+                Tell(CallGuard); // запуск — это десятки миллисекунд, а после входа в Windows каждая из них — панель, мелькнувшая на экране
                 Search();
                 return;
             }
-            _search.Due = double.PositiveInfinity;
+            _search.Due = _settle.Due = double.PositiveInfinity;
             Watch(default);
             GiveBack();
         }
@@ -84,6 +101,7 @@ sealed unsafe class SystemTaskbar : IDisposable
             _ui.Post(_ => { if (_isHiding == false) _search.Due = Clock.Now + RetryStep; }, null);
             return;
         }
+        Adopt();
         _guard?.Kill();
         _guard?.Dispose();
         _guard = null;
@@ -174,16 +192,39 @@ sealed unsafe class SystemTaskbar : IDisposable
     void OnExplorerEnded(ProcessEnd its)
     {
         if (its != _explorer) return;
-        Log.Write("панель", $"проводник закрылся");
+        uint code = its.Code;
+        Log.Write("панель", $"проводник закрылся, код {code:x}");
         Watch(default);
-        Search();
+        if (IsHiding && _falls.Add(code, Clock.Now)) ExplorerKeepsFalling?.Invoke();
+        else Search();
+    }
+
+    /// <summary>Готов ли проводник слушать просьбы.</summary>
+    static bool IsBuilt(HWND main) => WindowOwner.AgeOf(main) is var age && (age > Built || age > Building && PInvoke.IsWindowVisible(main));
+
+    /// <summary>Пока проводник собирает панель, он переодевает её и сам, а панели других экранов заводит позже главной. Когда закончит, остаётся попросить об автоскрытии.</summary>
+    void Settle(double now)
+    {
+        if (!IsHiding || !_isRecorded) return;
+        Check();
+        if (_veils is not [var main, ..]) return; // проводник закрылся; о новой панели остров узнает и так
+        if (!IsBuilt(main.Window)) SettleOn();
+        else Tell(() =>
+        {
+            if (!InTurn(Tuck)) _ui.Post(_ => SettleOn(), null);
+        });
+    }
+
+    void SettleOn()
+    {
+        if (IsHiding && Clock.Now < _settleUntil) _settle.Due = Clock.Now + RetryStep;
     }
 
     // ---- Дела, которые ждут проводника: по очереди и не в потоке интерфейса ----
 
     void Tell(Action action) => _told = _told.ContinueWith(_ => action(), TaskScheduler.Default);
 
-    /// <summary>Записывает, какой панель была, ставит сторожа и только потом даёт её прятать: оборваться остров может в любую минуту.</summary>
+    /// <summary>Записывает, чью панель прячет, ставит сторожа и только потом даёт её прятать: оборваться остров может в любую минуту.</summary>
     void Take()
     {
         if (!InTurn(Record))
@@ -191,33 +232,50 @@ sealed unsafe class SystemTaskbar : IDisposable
             _ui.Post(_ => SearchOn(), null);
             return;
         }
-        // Посредник уже запущен и поставит сторожа, даже если остров сейчас оборвут, поэтому панель прячется, не дожидаясь его.
-        var middleman = _guard is null ? Launch($"{Middleman}{Environment.ProcessId}", out uint _) : default;
+        CallGuard(); // посредник запущен и поставит сторожа, даже если остров сейчас оборвут, поэтому панель прячется, не дожидаясь его
         _ui.Post(_ =>
         {
             if (!IsHiding) return;
+            bool isFirst = !_isRecorded;
             _isRecorded = true;
             Check();
+            (_settle.Due, _settleUntil) = (Clock.Now, Clock.Now + Built + SearchTime);
+            if (isFirst && _veils is [var main, ..]) Log.Write("панель", $"от входа {Setup.SignIn.Age:0.00} с, панель Windows {(PInvoke.IsWindowVisible(main.Window) ? "уже на экране" : "ещё не показана")}");
         }, null);
-        if (!middleman.IsNull) Adopt(middleman);
+        Adopt();
     }
 
     static bool Record()
     {
-        if (s_isCrashing || Find() is not [var main, ..] || !IsMain(main) || Ask(main, PInvoke.ABM_GETSTATE) is not { } now) return false;
+        if (s_isCrashing || Find() is not [var main, ..] || !IsMain(main)) return false;
         var settings = new AppSettings();
-        // Если следы есть, нынешнее автоскрытие включил прошлый остров.
-        var mine = ((uint)Environment.ProcessId, State: settings.HiddenTaskbar?.State ?? now);
+        return Record(settings, settings.HiddenTaskbar?.State ?? Unasked); // если следы есть, нынешнее автоскрытие включил прошлый остров
+    }
+
+    /// <returns>false, если записать не вышло: тогда панель было бы не вернуть.</returns>
+    static bool Record(AppSettings settings, uint state)
+    {
+        var mine = ((uint)Environment.ProcessId, state);
         if (settings.HiddenTaskbar != mine) settings.HiddenTaskbar = mine;
-        if (settings.HiddenTaskbar != mine) return false; // без записи панель было бы не вернуть
-        if ((now & PInvoke.ABS_AUTOHIDE) == 0) Ask(main, PInvoke.ABM_SETSTATE, now | PInvoke.ABS_AUTOHIDE);
-        Log.Write("панель", $"автоскрытие было {mine.State}, сейчас {now}");
+        return settings.HiddenTaskbar == mine;
+    }
+
+    /// <summary>Включает автоскрытие, чтобы невидимая панель не отнимала место у окон.</summary>
+    /// <returns>false, если проводник не ответил.</returns>
+    static bool Tuck()
+    {
+        var settings = new AppSettings();
+        if (s_isCrashing || settings.HiddenTaskbar is not { } trace || trace.Owner != Environment.ProcessId) return true; // панель тем временем вернули
+        if (Find() is not [var main, ..] || !IsMain(main) || Ask(main, PInvoke.ABM_GETSTATE) is not { } now) return false;
+        if (trace.State == Unasked && !Record(settings, now)) return false;
+        if ((now & PInvoke.ABS_AUTOHIDE) == 0 && Ask(main, PInvoke.ABM_SETSTATE, now | PInvoke.ABS_AUTOHIDE) is null) return false;
+        Log.Write("панель", $"автоскрытие было {(trace.State == Unasked ? now : trace.State)}, сейчас {now}");
         return true;
     }
 
     /// <summary>Возвращает панели вид, а автоскрытию — прежнее состояние. Не дольше секунды, даже если проводник завис.</summary>
     /// <param name="owner">Чью работу отменить; null — чью угодно.</param>
-    /// <returns>false, если вернулось не всё; тогда остаётся и запись.</returns>
+    /// <returns>false, если вернулось не всё; тогда остаётся и запись. Панель, которую проводник ещё собирает, видна сразу, а прежнее автоскрытие вернётся ей чуть позже.</returns>
     static bool Release(uint? owner) => InTurn(() =>
     {
         var settings = new AppSettings();
@@ -230,7 +288,7 @@ sealed unsafe class SystemTaskbar : IDisposable
         double until = Clock.Now + 0.35;
         foreach (var veil in veils) veil.Wait((int)Math.Max(0, (until - Clock.Now) * 1000));
         bool isBack = windows.TrueForAll(window => (Style(window) & Dress) == 0)
-            && ((trace.State & PInvoke.ABS_AUTOHIDE) != 0 || windows is [var main, ..] && IsMain(main) && Ask(main, PInvoke.ABM_SETSTATE, trace.State) is not null);
+            && (trace.State == Unasked || (trace.State & PInvoke.ABS_AUTOHIDE) != 0 || windows is [var main, ..] && IsMain(main) && IsBuilt(main) && Ask(main, PInvoke.ABM_SETSTATE, trace.State) is not null);
         if (isBack) settings.HiddenTaskbar = null;
         Log.Write("панель", $"вернулась: {isBack}, окон {windows.Count}");
         return isBack;
@@ -318,11 +376,19 @@ sealed unsafe class SystemTaskbar : IDisposable
     /// Сторожа ставит посредник, который тут же выходит. Будь сторож прямым потомком острова, диспетчер задач показывал бы их одной строкой
     /// и по «Снять задачу» обрывал вместе — ровно тогда, когда сторож и нужен.
     /// </summary>
-    void Adopt(HANDLE middleman)
+    void CallGuard()
     {
+        if (_guard is null && _middleman.IsNull) _middleman = Launch($"{Middleman}{Environment.ProcessId}", out uint _);
+    }
+
+    /// <summary>Дожидается, пока посредник назовёт сторожа.</summary>
+    void Adopt()
+    {
+        if (_middleman.IsNull) return;
         uint id = 0;
-        if (PInvoke.WaitForSingleObject(middleman, 5000) == WAIT_EVENT.WAIT_OBJECT_0) PInvoke.GetExitCodeProcess(middleman, &id);
-        PInvoke.CloseHandle(middleman);
+        if (PInvoke.WaitForSingleObject(_middleman, 5000) == WAIT_EVENT.WAIT_OBJECT_0) PInvoke.GetExitCodeProcess(_middleman, &id);
+        PInvoke.CloseHandle(_middleman);
+        _middleman = default;
         Log.Write("панель", $"сторож {(id == 0 ? "не запустился" : "на месте")}");
         if (id == 0) return;
         _guardedAt = Clock.Now;
@@ -336,7 +402,9 @@ sealed unsafe class SystemTaskbar : IDisposable
         its.Dispose();
         _guard = null;
         Log.Write("панель", $"сторожа закрыли");
-        if (Clock.Now - _guardedAt > 10 && !s_isCrashing && Launch($"{Middleman}{Environment.ProcessId}", out uint _) is { IsNull: false } middleman) Adopt(middleman);
+        if (Clock.Now - _guardedAt <= 10 || s_isCrashing) return;
+        CallGuard();
+        Adopt();
     }
 
     static HANDLE Launch(string parent, out uint id)
@@ -369,21 +437,7 @@ sealed unsafe class SystemTaskbar : IDisposable
             PInvoke.WaitForSingleObject(island, PInvoke.INFINITE);
         }
         // Проводник мог зависнуть, а мог и перезапускаться: его ждут до минуты. Но если остров как раз ставят или удаляют, то не дольше полсекунды: пока сторож работает, файл программы не заменить.
-        for (double start = Clock.Now, passed = 0; !Release(owner) && passed < (IsSetupRunning ? 0.5 : 60); passed = Clock.Now - start) Thread.Sleep(passed < 0.5 ? 15 : 250);
-    }
-
-    static bool IsSetupRunning
-    {
-        get
-        {
-            try
-            {
-                if (!Mutex.TryOpenExisting(Setup.SetupApp.MutexName, out var setup)) return false;
-                setup.Dispose();
-            }
-            catch (UnauthorizedAccessException) { } // установщик запустили от имени администратора
-            return true;
-        }
+        for (double start = Clock.Now, passed = 0; !Release(owner) && passed < (Setup.SetupApp.IsRunning ? 0.5 : 60); passed = Clock.Now - start) Thread.Sleep(passed < 0.5 ? 15 : 250);
     }
 
     /// <summary>Остров удаляют: если он не успел вернуть панель, например вместе с компьютером, позже сделать этого будет некому.</summary>
