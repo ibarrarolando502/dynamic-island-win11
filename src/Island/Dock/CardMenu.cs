@@ -22,11 +22,16 @@ readonly record struct MenuHead(string Name, string About, Picture? Face);
 /// </summary>
 sealed class CardMenu
 {
-    const float RowHeight = 38, Edge = 7, IconMiddle = 25, TextLeft = 50, NoteLeft = 17, Side = 24, Radius = 16, MinWidth = 200, NoteWidth = 300, MaxWidth = 380;
+    public const float RowHeight = 38;
+    const float Edge = 7, IconMiddle = 25, TextLeft = 50, NoteLeft = 17, Side = 24, Radius = 16, MinWidth = 200, NoteWidth = 300, MaxWidth = 380;
     const float FaceSize = 40, FaceLeft = 18, HeadHeight = 76, NoteTop = 13;
     const float FaceMiddle = FaceLeft + FaceSize / 2, NameLeft = FaceLeft + FaceSize + 14; // под картинкой стоят значки строк, а под именем их слова
     /// <summary>С такого расстояния меню приезжает на место.</summary>
     const float Slide = 8;
+    /// <summary>Рука дрожит: на столько сдвигается курсор между щелчками двойного.</summary>
+    const float Tremble = 4;
+    /// <summary>Столько секунд между ними бывает у неторопливой руки. Если курсор сдвинулся, ждать не нужно вовсе.</summary>
+    const double DoubleClick = 0.7;
 
     readonly Painter _painter;
     readonly DockCard _owner;
@@ -37,6 +42,8 @@ sealed class CardMenu
     GlassPlate? _plate, _gone;
     RectangleF _place;
     Row? _lit;
+    Vector2? _takenAt; // где щёлкнули по строке, из-за которой открылось это меню
+    double _shownAt;
 
     /// <param name="owner">Карточка, поверх которой оно встаёт.</param>
     /// <param name="changed">Открылось или закрылось.</param>
@@ -59,6 +66,7 @@ sealed class CardMenu
     public void Show(Vector2 corner, bool isAbove, bool isLeftward, RectangleF limits, IReadOnlyList<MenuLine> items, string note = "", MenuHead? head = null)
     {
         Remove();
+        _shownAt = Clock.Now;
         var (iconMiddle, textLeft) = head is null ? (IconMiddle, TextLeft) : (FaceMiddle, NameLeft);
         float width = MathF.Max(MinWidth, textLeft + items.Max(line => _painter.Measure(line.Text, TextStyle.Body)) + Side);
         if (head is { } who) width = MathF.Max(width, NameLeft + MathF.Max(_painter.Measure(who.Name, TextStyle.Strong), _painter.Measure(who.About, TextStyle.Caption)) + Side);
@@ -155,10 +163,11 @@ sealed class CardMenu
     public bool IsOutside(Control? control) => control == _shield;
 
     /// <summary>Щёлкнули правой кнопкой. На строке меню она значит то же, что и левая.</summary>
+    /// <param name="at">Где.</param>
     /// <returns>false, если щёлкнули не по меню.</returns>
-    public bool TakeRight(Control control)
+    public bool TakeRight(Control control, Vector2 at)
     {
-        (control as Row)?.Act();
+        if (control is Row row) Take(row, at);
         return control is Row || control == _body;
     }
 
@@ -193,6 +202,15 @@ sealed class CardMenu
         foreach (var its in _rows) its.Light(isLit: its == row, isAside: row is not null && its != row);
     }
 
+    /// <summary>По строке щёлкнули. Меню, которое открылось из меню, встаёт на то же место, и второй щелчок двойного выбрал бы в нём что попало.</summary>
+    void Take(Row row, Vector2 at)
+    {
+        if (_takenAt is { } before && Vector2.Distance(at, before) < Tremble && Clock.Now - _shownAt < DoubleClick) return;
+        _takenAt = at;
+        Act(row);
+        if (!IsOpen) _takenAt = null;
+    }
+
     void Act(Row row)
     {
         if (!_rows.Contains(row)) return; // меню закрыли, пока на строке держали кнопку: человек передумал
@@ -211,7 +229,7 @@ sealed class CardMenu
     }
 
     /// <summary>Место, которое ловит щелчки, но ничего не показывает.</summary>
-    sealed class Area(Painter painter, Action click) : Control(default, default)
+    internal sealed class Area(Painter painter, Action click) : Control(default, default)
     {
         public override Visual Visual { get; } = painter.Compositor.CreateContainerVisual();
         public override bool Contains(Vector2 point) => true;
@@ -272,7 +290,7 @@ sealed class CardMenu
 
         public override void Release(Vector2? point)
         {
-            if (point is { } at && Contains(at)) Act();
+            if (point is { } at && Contains(at)) _menu.Take(this, at);
         }
     }
 }

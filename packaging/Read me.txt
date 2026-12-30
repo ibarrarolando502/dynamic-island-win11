@@ -12,7 +12,7 @@ HOW TO INSTALL
 Needs Windows 11 22H2 or later, 64-bit.
 
 On the first start the island tells what it can do. The tips are always in the menu of its icon by the clock.
-The island speaks English and Russian and picks the one that suits your Windows. To change it, open the settings, "Island", "Language".
+The island speaks English and Russian and picks the one that suits your Windows. To change it, open the settings, "System", "Language".
 
 
 MAIN KEYS

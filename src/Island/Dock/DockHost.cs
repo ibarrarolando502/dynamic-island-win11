@@ -28,23 +28,19 @@ sealed class DockHost : IDisposable
     const double ScreensDelay = 0.4;
     /// <summary>Столько секунд ещё верно то, что узнали для карточки звука и сети: курсор пробегает над значками то и дело.</summary>
     const double FreshTime = 3;
-    /// <summary>О яркости внешний монитор спрашивают по его кабелю, и кадры на это время могут замереть. Поэтому первый раз — вскоре после запуска, а дальше не чаще раза в минуту и когда карточка уже открылась.</summary>
-    const double BrightnessFreshTime = 60, FirstBrightnessDelay = 3, BrightnessDelay = 0.4;
-    /// <summary>Монитор, который только что проснулся, мог и промолчать: его переспрашивают раньше.</summary>
-    const double SilenceTime = 15;
     /// <summary>Через столько секунд после панели готовят «Пуск»: сразу при входе в Windows компьютеру и так есть чем заняться.</summary>
     const double StartDelay = 6;
     /// <summary>Столько живут прежние панели: у их пружин должен пройти хотя бы кадр, см. Animations.</summary>
     const double RetiredTime = 2;
 
     readonly MessageLoop _loop;
-    readonly MessageLoop.Alarm _refresh, _arrange, _forget, _askBrightness, _prepareStart;
+    readonly MessageLoop.Alarm _refresh, _arrange, _forget, _prepareStart;
     readonly Action<IslandAction> _run;
     readonly AppSettings _settings = new();
     readonly List<DockBar> _bars = [];
     object? _retired;
     bool _isStale, _hadLitter;
-    double _preparedAt = double.NegativeInfinity, _brightnessAt = double.NegativeInfinity;
+    double _preparedAt = double.NegativeInfinity;
     nint _foreground;
     HWND _start;
     readonly HWINEVENTHOOK _cloaks;
@@ -58,14 +54,9 @@ sealed class DockHost : IDisposable
         _refresh = loop.CreateAlarm(Refresh);
         _arrange = loop.CreateAlarm(_ => Arrange());
         _forget = loop.CreateAlarm(_ => _retired = null);
-        _askBrightness = loop.CreateAlarm(now =>
-        {
-            _brightnessAt = now;
-            Island!.Brightness.Load();
-        });
         _prepareStart = loop.CreateAlarm(_ => _bars.Find(bar => bar.IsMain)?.PrepareStart());
         IsTransparent = WindowsLook.IsTransparent;
-        Choice = new(_settings.QuickItems);
+        Choice = new(_settings.QuickLayout, _settings.QuickItems);
         services.Apps.Changed += Refresh;
         services.Apps.Renamed += OnRenamed;
         services.Tray.Changed += OnTrayChanged;
@@ -75,19 +66,18 @@ sealed class DockHost : IDisposable
         services.Wifi.Changed += Refresh;
         services.Bluetooth.Changed += Refresh;
         services.Quiet.Changed += Refresh;
+        services.Switches.Changed += Refresh;
         services.Mixer.Changed += Refresh;
         services.Spatial.Changed += Refresh;
         services.Search.Changed += Refresh;
         services.Start.Changed += Refresh;
         services.Keys.Pressed += OnWinKey;
-        services.Keys.IsOn = _settings.CatchesWin;
+        ReadSettings();
         island.Microphone.Changed += Refresh;
         island.Volume.Changed += Refresh;
         island.Volume.DeviceChanged += Refresh;
         island.Power.Changed += Refresh;
         island.Devices.Changed += OnOutputsChanged;
-        island.Brightness.Changed += Refresh;
-        island.Brightness.Loaded += Refresh;
         DockWindow.ScreensChanged += OnScreensChanged;
         s_instance = this;
         _cloaks = HookCloaks();
@@ -109,6 +99,7 @@ sealed class DockHost : IDisposable
 
     /// <summary>Панель поработала, и за ней стоит прибрать, когда всё утихнет.</summary>
     public required Action Worked { get; init; }
+    /// <summary>Открывает настройки самой панели.</summary>
     public required Action OpenSettings { get; init; }
     /// <summary>Вернуть панель Windows.</summary>
     public required Action TurnOff { get; init; }
@@ -120,13 +111,19 @@ sealed class DockHost : IDisposable
         for (int i = 0; i < Math.Abs(steps); i++) _run(steps > 0 ? IslandAction.VolumeUp : IslandAction.VolumeDown);
     }
 
-    /// <summary>Что оставлено на карточке звука и сети; у панелей всех экранов это одно и то же.</summary>
+    /// <summary>Что оставлено на карточке звука и сети и в каком порядке; у панелей всех экранов это одно и то же.</summary>
     public QuickChoice Choice { get; }
 
     public void Choose(QuickItem item, bool isShown)
     {
         Choice[item] = isShown;
         Remember();
+    }
+
+    /// <summary>Переставляет плитку на место другой.</summary>
+    public void Move(QuickItem tile, QuickItem place)
+    {
+        if (Choice.Move(tile, place)) Remember();
     }
 
     public void ResetChoice()
@@ -137,7 +134,7 @@ sealed class DockHost : IDisposable
 
     void Remember()
     {
-        _settings.QuickItems = Choice.Lines;
+        if (!Services.IsDemo) (_settings.QuickLayout, _settings.QuickItems) = (Choice.Lines, Choice.OlderLines);
         Refresh();
     }
 
@@ -162,8 +159,12 @@ sealed class DockHost : IDisposable
         Services.Radios.Load();
         LoadGadgets();
         Services.Quiet.Load();
+        Services.Switches.Load(Choice.Tiles);
         Services.Network.Refresh();
     }
+
+    /// <summary>Карточку начали править: пора узнать, что ещё на неё можно поставить.</summary>
+    public void PrepareCatalog() => Services.Switches.Load(Enum.GetValues<QuickItem>());
 
     /// <summary>Устройства спрашивают, только если Bluetooth включён: иначе о них и сказать нечего, а память на них ушла бы.</summary>
     void LoadGadgets()
@@ -176,6 +177,7 @@ sealed class DockHost : IDisposable
     void OnRadiosChanged()
     {
         if (Clock.Now - _preparedAt < FreshTime) LoadGadgets(); // курсор уже у значка, а о том, что Bluetooth включён, узнали только теперь
+        if (Services.Switches[QuickItem.Airplane] is not null) Services.Switches.Load([QuickItem.Airplane]); // стоит включить один из передатчиков, и режим полёта кончился
         Refresh();
     }
 
@@ -185,21 +187,25 @@ sealed class DockHost : IDisposable
         Refresh();
     }
 
-    /// <summary>Карточку открыли: прежний ответ монитора на ней уже есть, а если он давний, его уточнят. Пространственный звук понадобится на соседней странице.</summary>
-    public void OnQuickOpened()
-    {
-        double now = Clock.Now;
-        Services.Spatial.Load(Island.Devices.Current?.Id ?? "");
-        if (now - _brightnessAt > (Island.Brightness.Level is null ? SilenceTime : BrightnessFreshTime)) _askBrightness.Due = now + BrightnessDelay;
-    }
+    /// <summary>Карточку открыли: пространственный звук понадобится на соседней странице.</summary>
+    public void OnQuickOpened() => Services.Spatial.Load(Island.Devices.Current?.Id ?? "");
 
     // ---- Экраны ----
 
     /// <summary>Приходит и от самих панелей, и от острова: его окно есть всегда, даже если на миг не осталось ни одного экрана и ни одной панели.</summary>
     public void OnScreensChanged() => _arrange.Due = Clock.Now + ScreensDelay;
 
-    /// <summary>В настройках что-то поменяли.</summary>
-    public void ReadKeys() => Services.Keys.IsOn = _settings.CatchesWin;
+    /// <summary>В настройках что-то поменяли: видно это должно быть сразу.</summary>
+    public void ReadSettings()
+    {
+        Services.Keys.IsOn = _settings.CatchesWin;
+        _buttons = [.. Enum.GetValues<DockButton>().Where(button => _settings.HasButton(button) && (button != DockButton.Widgets || Widgets.AreHere))];
+        Refresh();
+    }
+
+    DockButton[] _buttons = [];
+    /// <summary>Видна ли на панелях эта кнопка.</summary>
+    public bool Shows(DockButton button) => _buttons.Contains(button);
 
     /// <summary>Собирает панели заново: сменился язык, а надписи на них уже нарисованы.</summary>
     public void Rebuild()
@@ -228,7 +234,6 @@ sealed class DockHost : IDisposable
         _bars.Clear();
         _isStale = false;
         foreach (var (monitor, _, _) in monitors) _bars.Add(new(this, monitor));
-        _askBrightness.Due = Clock.Now + FirstBrightnessDelay; // основным мог стать другой экран
         _prepareStart.Due = Clock.Now + StartDelay;
         Log.Write("панель", $"экранов: {_bars.Count}");
         Refresh();
@@ -386,6 +391,7 @@ sealed class DockHost : IDisposable
         Services.Wifi.Changed -= Refresh;
         Services.Bluetooth.Changed -= Refresh;
         Services.Quiet.Changed -= Refresh;
+        Services.Switches.Changed -= Refresh;
         Services.Mixer.Changed -= Refresh;
         Services.Spatial.Changed -= Refresh;
         Services.Search.Changed -= Refresh;
@@ -396,9 +402,7 @@ sealed class DockHost : IDisposable
         Island.Volume.DeviceChanged -= Refresh;
         Island.Power.Changed -= Refresh;
         Island.Devices.Changed -= OnOutputsChanged;
-        Island.Brightness.Changed -= Refresh;
-        Island.Brightness.Loaded -= Refresh;
-        _loop.Remove(_refresh, _arrange, _forget, _askBrightness, _prepareStart);
+        _loop.Remove(_refresh, _arrange, _forget, _prepareStart);
         foreach (var bar in _bars) bar.Dispose();
         _retired = (_retired, _bars.ToArray()); // пока остров держит нас самих, у их пружин пройдёт хотя бы кадр
         _bars.Clear();

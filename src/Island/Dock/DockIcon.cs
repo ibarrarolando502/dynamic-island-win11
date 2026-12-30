@@ -15,7 +15,8 @@ enum DockMark { None, Running, Active, Calling, Open }
 
 /// <summary>
 /// Значок на панели. Программа под курсором вырастает от своего нижнего края и соседних не трогает, а «Пуск», поиск и «…» стоят неподвижно.
-/// За программой, с которой работают, лежит серый фон, под ней черта цвета Windows, как и на панели самой Windows. У того, кто просит внимания, они янтарные.
+/// За программой, с которой работают, лежит серый фон, под ней черта цвета Windows, как и на панели самой Windows. У того, кто просит внимания, они янтарные. Отметка всегда одна, сколько бы окон у программы ни было.
+/// Программу можно перенести на другое место: значок идёт за рукой, а куда он встанет, показывает <see cref="DockView"/>.
 /// </summary>
 sealed class DockIcon : Control
 {
@@ -26,11 +27,14 @@ sealed class DockIcon : Control
     const float PlateSize = 40, PlateRadius = 9;
     /// <summary>Отметка и просвет между ней и нижним краем панели: стоит она на фоне, у самого его края.</summary>
     const float LineWidth = 16, DotWidth = 6, LineHeight = 3, LineGap = 5;
+    /// <summary>Дальше этого нажатый значок не щёлкнули, а понесли: рука при щелчке тоже вздрагивает.</summary>
+    const float DragDistance = 6;
 
     readonly Painter _painter;
     readonly Compositor _compositor;
     readonly ContainerVisual _cell, _holder, _jumper;
     readonly Action _click;
+    readonly IDockCarrier? _carrier;
     // Создаются, только когда понадобятся: открыты обычно не все программы.
     SpriteVisual? _plate, _line, _dot;
     CompositionColorBrush? _plateInk, _lineInk;
@@ -39,13 +43,16 @@ sealed class DockIcon : Control
     TextLabel? _glyph;
     Picture? _shown;
     DockMark _state = DockMark.None;
-    bool _isOver, _isPressed, _isPlaced;
+    bool _isOver, _isPressed, _isPlaced, _isCarried;
+    Vector2? _pressedAt; // где его нажали: в окне, а не на панели, которая тем временем могла и сдвинуться
+    float _grip; // за какое место его держат
     double _landsAt; // до какого времени он прыгает
 
     /// <param name="own">Значок, который рисует не программа, а сама панель.</param>
-    public DockIcon(Painter painter, float width, Action click, Visual? own = null) : base(default, new(width, DockLayout.Height))
+    /// <param name="carrier">Кому сказать, что значок понесли; null — он стоит на своём месте всегда.</param>
+    public DockIcon(Painter painter, float width, Action click, Visual? own = null, IDockCarrier? carrier = null) : base(default, new(width, DockLayout.Height))
     {
-        (_painter, _compositor, _click) = (painter, painter.Compositor, click);
+        (_painter, _compositor, _click, _carrier) = (painter, painter.Compositor, click, carrier);
         _cell = _compositor.CreateContainerVisual();
         _holder = _compositor.CreateContainerVisual();
         (_holder.Size, _holder.Offset, _holder.CenterPoint) = (new(DockLayout.IconSize), new(painter.Align((Size - new Vector2(DockLayout.IconSize)) / 2), 0), new(DockLayout.IconSize / 2, own is null ? DockLayout.IconSize : DockLayout.IconSize / 2, 0));
@@ -157,6 +164,15 @@ sealed class DockIcon : Control
         _isPlaced = true;
     }
 
+    /// <summary>Держит значок под рукой. На место он вернётся, когда его поставят, см. <see cref="Place"/>.</summary>
+    /// <param name="left">Левый край его места.</param>
+    public void Follow(float left)
+    {
+        Position = new(_painter.Align(new(left, 0)).X, 0);
+        _cell.StopAnimation("Offset");
+        _cell.Offset = new(Position, 0);
+    }
+
     /// <summary>Программа закрылась: значок тает, а убирают его потом.</summary>
     public void Leave()
     {
@@ -190,13 +206,36 @@ sealed class DockIcon : Control
         Settle(150);
     }
 
-    public override void Press(Vector2 point) => SetPressed(true);
-    public override void Drag(Vector2 point) => SetPressed(Contains(point));
+    Vector2 ToWindow(Vector2 point) => point + new Vector2(_carrier?.Edge ?? 0, 0);
+
+    public override void Press(Vector2 point)
+    {
+        (_pressedAt, _grip) = (ToWindow(point), point.X - Position.X);
+        SetPressed(true);
+    }
+
+    public override void Drag(Vector2 point)
+    {
+        if (_carrier is not null && !_isCarried && _pressedAt is { } start && MathF.Abs(ToWindow(point).X - start.X) > DragDistance)
+        {
+            _isCarried = true;
+            SetPressed(false);
+            _carrier.Lift(this);
+        }
+        if (_isCarried) _carrier!.Carry(this, point.X - _grip);
+        else SetPressed(IsAimed(point));
+    }
+
+    /// <summary>На нём ли ещё курсор. Если рука не двигалась, то на нём, даже когда панель стала шире и уехала из-под неё.</summary>
+    bool IsAimed(Vector2 point) => Contains(point) || _pressedAt is { } start && Vector2.Distance(ToWindow(point), start) <= DragDistance;
 
     public override void Release(Vector2? point)
     {
+        bool wasCarried = _isCarried, isClick = !wasCarried && point is { } at && IsAimed(at);
+        (_pressedAt, _isCarried) = (null, false);
         SetPressed(false);
-        if (point is { } at && Contains(at)) _click();
+        if (wasCarried) _carrier!.Drop(this, isKept: point is not null); // это уже не щелчок
+        else if (isClick) _click();
     }
 
     void SetPressed(bool isPressed)
@@ -235,6 +274,19 @@ sealed class DockIcon : Control
         }
         return logo;
     }
+}
+
+/// <summary>Тот, на ком значки лежат и кто их переставляет.</summary>
+interface IDockCarrier
+{
+    /// <summary>Где в окне левый край панели: стоит она посередине и, став шире, сдвигается.</summary>
+    float Edge { get; }
+    /// <summary>Значок взяли и понесли.</summary>
+    void Lift(DockIcon icon);
+    /// <param name="left">Где сейчас левый край его места.</param>
+    void Carry(DockIcon icon, float left);
+    /// <param name="isKept">false — передумали или мышь отняли: он возвращается, где стоял.</param>
+    void Drop(DockIcon icon, bool isKept);
 }
 
 /// <summary>Часы: время, а под ним день, как на образце. Под курсором белеет и день.</summary>

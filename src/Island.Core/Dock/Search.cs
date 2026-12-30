@@ -14,7 +14,8 @@ public enum SearchSection { All, Apps, Settings, Documents, Folders, Pictures }
 /// <param name="At">Когда меняли файл или когда в последний раз открывали программу.</param>
 /// <param name="CanElevate">Можно запустить от имени администратора.</param>
 /// <param name="Glyph">Свой значок из шрифта Windows; пусто — обычный для этого вида.</param>
-public sealed record Found(FoundKind Kind, string Name, string Launch, string Path = "", string Note = "", DateTime? At = null, long Size = 0, bool CanElevate = false, string Glyph = "")
+/// <param name="Category">Чья это программа. Решает это тот, кто её читает, см. <see cref="AppCategories"/>; у остального найденного ничего не значит.</param>
+public sealed record Found(FoundKind Kind, string Name, string Launch, string Path = "", string Note = "", DateTime? At = null, long Size = 0, bool CanElevate = false, string Glyph = "", AppCategory Category = AppCategory.User)
 {
     public bool IsIn(SearchSection section) => section switch
     {
@@ -254,6 +255,7 @@ public static class FoundLine
 {
     const char Gap = '\t';
 
+    /// <summary>Категории здесь нет: прежним выпускам строка с ней показалась бы испорченной, а человек, попробовав новый, к ним возвращается. Называют её заново, когда строку читают.</summary>
     public static string Write(Found its) => string.Join(Gap, its.Kind, Clean(its.Name), Clean(its.Launch), Clean(its.Path), Clean(its.Note), its.At?.Ticks ?? 0, its.CanElevate ? 1 : 0, Clean(its.Glyph));
 
     static string Clean(string text) => text.Replace(Gap, ' ').ReplaceLineEndings(" ");
@@ -261,7 +263,7 @@ public static class FoundLine
     /// <returns>null, если строка испорчена.</returns>
     public static Found? Read(string line) =>
         line.Split(Gap) is [var kind, { Length: > 0 } name, { Length: > 0 } launch, var path, var note, var at, "0" or "1", var glyph] parts && Enum.TryParse(kind, out FoundKind its) && $"{its}" == kind && long.TryParse(at, out long ticks) && ticks >= 0 && ticks < DateTime.MaxValue.Ticks
-            ? new(its, name, launch, path, note, ticks == 0 ? null : new(ticks), CanElevate: parts[6] == "1", Glyph: glyph) : null;
+            ? new(its, name, launch, path, note, ticks == 0 ? null : new(ticks), CanElevate: parts[6] == "1", Glyph: glyph, Category: its == FoundKind.App ? AppCategories.Of(launch, path) : default) : null;
 }
 
 /// <summary>То, что открывали из поиска. Вместе с программами, которые недавно закрыли, это и есть список, который поиск показывает сразу: запущенных в нём ради заполнения нет, они и так на панели.</summary>

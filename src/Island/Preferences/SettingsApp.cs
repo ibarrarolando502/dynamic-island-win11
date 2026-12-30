@@ -25,7 +25,7 @@ sealed class SettingsApp : IDisposable
 
     static string Title => L("Настройки острова", "Island settings");
 
-    readonly SettingsWindow _window = new(WindowClass, Title, new(620, 700));
+    readonly SettingsWindow _window = new(WindowClass, Title, new(620, 720)); // ниже страницы «Остров» и «Система» листались бы на несколько точек
     readonly AppSettings _settings = new();
     readonly CalendarService _calendar;
     readonly HolidayService _holidays;
@@ -37,23 +37,25 @@ sealed class SettingsApp : IDisposable
     SettingsView _view;
     object? _retired;
 
-    public static void Run()
+    /// <param name="words">С чем окно открывают: имя страницы, если нужна не первая.</param>
+    public static void Run(string[] words)
     {
+        SettingsTab? wanted = words is [var word] && Enum.TryParse(word, out SettingsTab its) && Enum.IsDefined(its) ? its : null;
         using var single = new Mutex(true, Program.Name + ".Settings", out bool isFirst);
         if (!isFirst)
         {
-            SettingsWindow.ShowExisting(WindowClass);
+            SettingsWindow.ShowExisting(WindowClass, (int?)wanted);
             return;
         }
         using var file = File.OpenHandle(Environment.ProcessPath!); // см. Program
         CompositionInterop.CreateDispatcherQueue();
         SynchronizationContext.SetSynchronizationContext(new UiThreadContext(DispatcherQueue.GetForCurrentThread()));
         var loop = new MessageLoop();
-        using var app = new SettingsApp(loop);
+        using var app = new SettingsApp(loop, wanted ?? SettingsTab.Keys);
         loop.Run();
     }
 
-    SettingsApp(MessageLoop loop)
+    SettingsApp(MessageLoop loop, SettingsTab tab)
     {
         _refresh = loop.CreateAlarm(Refresh);
         _cleanup = loop.CreateAlarm(_ => _retired = null);
@@ -64,7 +66,7 @@ sealed class SettingsApp : IDisposable
         _root = compositor.CreateContainerVisual();
         _target = CompositionInterop.CreateWindowTarget(compositor, _window.Hwnd);
         _target.Root = _root;
-        _view = CreateView(SettingsTab.Keys);
+        _view = CreateView(tab);
 
         _calendar.Changed += Refresh;
         _holidays.Changed += Refresh;
@@ -85,6 +87,7 @@ sealed class SettingsApp : IDisposable
         _window.Deactivated += () => Do(() => _view.Deactivate());
         _window.ScaleChanged += () => Do(Rebuild);
         _window.CloseRequested += loop.Quit;
+        _window.PageAsked += page => Do(() => _view.Turn((SettingsTab)page));
 
         Refresh();
         _window.Show();

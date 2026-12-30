@@ -83,7 +83,7 @@ sealed class SearchCard : DockCard
         _details = new(painter, this, Size.Y);
         Add(_details.Visual);
         foreach (var control in _details.Controls) Register(control);
-        if (isStart) Add((_start = new(painter, host, Size.Y, Run, leave, control => Register(control), Unregister, this)).Visual);
+        if (isStart) Add((_start = new(painter, host, Size.Y, Run, leave, control => Register(control), Unregister, TakeKeyboard, this)).Visual);
         Add((_thumb = new(painter)).Visual);
         host.Services.Search.Open();
         if (isStart) host.Services.Start.Open(StartPage.RowSide(painter), StartPage.TileSide(painter));
@@ -117,6 +117,7 @@ sealed class SearchCard : DockCard
 
     public override double Update(double now)
     {
+        _field.IsResting = _start?.Field is not null;
         double next = _field.Update(now, L("Программы, файлы, настройки", "Apps, files, settings"), []);
         if (_text.Text != _asked) Ask(_text.Text);
         if (!IsPressed && !ReferenceEquals(Search.Items, _items) && !ReferenceEquals(Search.Items, _old)) Take(Search.Items); // под пальцем строка не меняется
@@ -144,7 +145,7 @@ sealed class SearchCard : DockCard
         _thumb.Show(_items.Count > Rows.Length ? IsTyped ? FoundTop : RecentTop : null, Rows.Length * step, _first, Rows.Length, _items.Count, IsTyped ? Divider - 1 : Width - 12);
         if (_start is null) return next;
         HasMoved |= _start.Update(isShown: !IsTyped, _thumb, now);
-        return Math.Min(next, _start.RestAt);
+        return Math.Min(next, _start.NextAt);
     }
 
     void Ask(string text)
@@ -228,10 +229,15 @@ sealed class SearchCard : DockCard
 
     // ---- Клавиши ----
 
-    public override void Type(char letter) => _field.Type(letter);
+    public override void Type(char letter) => (_start?.Field ?? _field).Type(letter);
 
     public override bool Press(VIRTUAL_KEY key)
     {
+        if (_start?.Field is not null)
+        {
+            _start.PressName(key);
+            return true;
+        }
         bool isShift = Keyboard.IsDown(VIRTUAL_KEY.VK_SHIFT), isControl = Keyboard.IsDown(VIRTUAL_KEY.VK_CONTROL);
         switch (key)
         {
@@ -288,7 +294,17 @@ sealed class SearchCard : DockCard
         if (button == MouseButton.Right) _start?.Ask(control, ClickedAt);
     }
 
-    public override void LoseKeyboard() => _field.SetTyping(false);
+    public override void LoseKeyboard()
+    {
+        _field.SetTyping(false);
+        if (!_isClosed) _start?.LoseKeyboard(); // закрываясь, карточка отдаёт клавиатуру сама
+    }
+
+    bool TakeKeyboard()
+    {
+        _field.SetTyping(true);
+        return _field.IsTyping;
+    }
 
     public override void Close()
     {

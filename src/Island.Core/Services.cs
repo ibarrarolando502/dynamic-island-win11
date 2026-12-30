@@ -143,7 +143,7 @@ public sealed record Favorite(string Title, string Artist)
     }
 }
 
-/// <summary>Яркость экрана, на котором живёт остров.</summary>
+/// <summary>Яркость одного экрана: того, на котором живёт остров, или того, на котором стоит панель задач.</summary>
 public interface IBrightnessService
 {
     /// <summary>0..1 или null, если экран не даёт её узнать.</summary>
@@ -199,7 +199,8 @@ public interface ISystemActions
     bool IsLocked { get; }
 
     /// <summary>Открывает настройки острова: это отдельное окно со своим процессом.</summary>
-    void OpenSettings();
+    /// <param name="ofTaskbar">Сразу страницу панели задач.</param>
+    void OpenSettings(bool ofTaskbar = false);
 
     /// <summary>Ищет трек на YouTube в обычном браузере.</summary>
     void Search(string track);

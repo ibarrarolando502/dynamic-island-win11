@@ -15,6 +15,7 @@ sealed class StartService : IStartService, IDisposable
     const double Fresh = 3;
 
     readonly SearchService _search;
+    readonly IDockApps _apps;
     readonly AppSettings _settings = new();
     readonly StartPins _pins;
     readonly HashSet<string> _known = new(StringComparer.OrdinalIgnoreCase); // чем запускаются программы, которые есть
@@ -26,18 +27,21 @@ sealed class StartService : IStartService, IDisposable
     bool _isAgain; // их рисуют заново: прежние устарели
     bool _isOpen, _isPreparing, _isStale, _isAskingUser; // _isStale — файл пора переписать
 
-    public StartService(SearchService search)
+    /// <param name="apps">Закреплённые на панели: они обновляются вместе со всеми.</param>
+    public StartService(SearchService search, IDockApps apps)
     {
-        _search = search;
+        (_search, _apps) = (search, apps);
         _pins = new(_settings.StartPins);
         Pins = _pins.Items.ToArray();
+        Folders = new(_settings.StartFolders);
         search.StartTold += Take;
         search.Drawn += OnDrawn;
         search.Restarted += OnRestarted;
     }
 
     public IReadOnlyList<Found> Pins { get; private set; }
-    public IReadOnlyList<StartLetter> Programs { get; private set; } = [];
+    public IReadOnlyList<StartGroup> Programs { get; private set; } = [];
+    public StartFolders Folders { get; }
     public event Action? Changed;
 
     // ---- Карточка ----
@@ -118,8 +122,12 @@ sealed class StartService : IStartService, IDisposable
     /// <param name="pins">Закреплённые в самой Windows, если о них спрашивали.</param>
     void Take(IReadOnlyList<Found> programs, IReadOnlyList<Found>? pins)
     {
-        if (pins is not null) Meet(pins, programs);
-        if (_pins.Renew(programs)) Remember();
+        var before = Launches.Of(_all);
+        bool isRenewed = _pins.Renew(programs, before); // раньше сверки: в Windows обновившаяся программа стоит уже под новым именем и закрепилась бы второй раз
+        if (pins is not null) Meet(pins, programs, before);
+        if (isRenewed) Remember();
+        if (Folders.Renew(programs, before)) _settings.StartFolders = Folders.Lines;
+        _apps.Renew(programs, before);
         if (!_isOpen && !_isPreparing) return;
         if (programs.Count == 0) // так отвечают, когда меню «Пуск» прочитать не вышло
         {
@@ -137,11 +145,12 @@ sealed class StartService : IStartService, IDisposable
 
     /// <summary>В «Пуске» самой Windows что-то закрепили или открепили: закрепится и открепится и здесь.</summary>
     /// <param name="programs">Все программы. Той, которая как раз обновляется, среди них на минуту нет, и в закреплённых Windows тоже: это не значит, что её открепили.</param>
-    void Meet(IReadOnlyList<Found> windows, IReadOnlyList<Found> programs)
+    /// <param name="before">Чем запускали всё, что было в прошлый раз.</param>
+    void Meet(IReadOnlyList<Found> windows, IReadOnlyList<Found> programs, HashSet<string> before)
     {
         if (windows.Count == 0) return;
-        var seen = _settings.StartSeen;
-        var alive = programs.Select(its => its.Launch).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var alive = Launches.Of(programs);
+        string[]? seen = _settings.StartSeen?.Select(its => alive.Contains(its) ? its : Launches.Heir(its, programs, before)?.Launch ?? its).ToArray(); // обновилась и та, которую открепили только здесь: под новым именем она не новая
         string[] now = [.. windows.Select(its => its.Launch), .. (seen ?? []).Where(its => !alive.Contains(its))];
         var (added, removed) = PinnedDiff.Between(seen, now);
         if (added.Length == 0 && removed.Length == 0) return;
@@ -197,7 +206,7 @@ sealed class StartService : IStartService, IDisposable
 
     void Show(IReadOnlyList<Found> programs)
     {
-        (_all, Programs) = (programs, StartList.Group(programs));
+        (_all, Programs) = (programs, Folders.Sort(programs));
         _known.Clear();
         foreach (var its in programs) _known.Add(its.Launch);
         ShowPins();
@@ -238,6 +247,16 @@ sealed class StartService : IStartService, IDisposable
         ShowPins();
     }
 
+    // ---- Папки ----
+
+    public void Sort(Func<StartFolders, bool> change)
+    {
+        if (!change(Folders)) return;
+        _settings.StartFolders = Folders.Lines;
+        Programs = Folders.Sort(_all);
+        Changed?.Invoke();
+    }
+
     // ---- Компьютер ----
 
     public StartUser User { get; private set; } = new(Environment.UserName, null);
@@ -272,24 +291,10 @@ sealed class StartService : IStartService, IDisposable
     /// <summary>Частей самой Windows на странице удаления нет.</summary>
     public bool CanUninstall(Found item)
     {
-        string id = item.Launch.StartsWith(SearchPrograms.Start, StringComparison.OrdinalIgnoreCase) ? item.Launch[SearchPrograms.Start.Length..] : item.Launch;
-        if (id.IndexOf('!') is > 0 and var at) return !Is(id, "Microsoft.SecHealthUI_") && !IsInWindows(Packages.FolderOf(id[..at]) ?? ""); // из магазина
-        if (s_ofWindows.Any(its => Is(id, its))) return false;
-        if (!Is(id, "Microsoft.AutoGenerated.")) return !IsInWindows(item.Path);
-        return item.Path.Length > 0 && (!IsInWindows(item.Path) || s_launchers.Contains(Path.GetFileName(item.Path), StringComparer.OrdinalIgnoreCase)); // такое имя Windows выдумывает ярлыкам и своих средств, и чужих программ, которые запускает командная строка
+        string id = AppCategories.NameOf(item.Launch);
+        if (!AppCategories.IsFromStore(id)) return !AppCategories.IsPart(id, item.Path) && (item.Path.Length > 0 || !AppCategories.IsMade(id));
+        return !id.StartsWith("Microsoft.SecHealthUI_", StringComparison.OrdinalIgnoreCase) && !AppCategories.IsInside(Packages.FolderOf(id[..id.IndexOf('!')]) ?? "");
     }
-
-    static bool Is(string id, string start) => id.StartsWith(start, StringComparison.OrdinalIgnoreCase);
-
-    static bool IsInWindows(string path)
-    {
-        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-        return Is(path, windows + '\\') && !Is(path, windows + @"\Installer\"); // там лежат значки чужих установщиков
-    }
-
-    /// <summary>С чего начинаются имена её частей: она сама и папки Windows, System32 и SysWOW64.</summary>
-    static readonly string[] s_ofWindows = ["Microsoft.Windows.", "{F38BF404-1D43-42F2-9305-67DE0B28FC23}", "{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", "{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}"];
-    static readonly string[] s_launchers = ["cmd.exe", "powershell.exe", "explorer.exe"];
 
     public void OpenUninstall() => Explorer.Run("ms-settings:appsfeatures", null, null);
     public void OpenAccount() => Explorer.Run("ms-settings:yourinfo", null, null);

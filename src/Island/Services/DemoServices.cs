@@ -571,7 +571,7 @@ static class DemoServices
     sealed class Actions : ISystemActions
     {
         public bool IsLocked => false;
-        public void OpenSettings() { }
+        public void OpenSettings(bool ofTaskbar) { }
         public void Search(string track) { }
     }
 }

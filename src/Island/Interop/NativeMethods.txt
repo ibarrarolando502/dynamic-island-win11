@@ -82,6 +82,10 @@ TRACK_POPUP_MENU_FLAGS
 DestroyMenu
 SetForegroundWindow
 GetShellWindow
+CreateToolhelp32Snapshot
+Process32FirstW
+Process32NextW
+GetProcessTimes
 LoadImage
 GetCursorPos
 

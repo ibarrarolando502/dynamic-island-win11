@@ -64,9 +64,11 @@ static class Icons
     public const string Calendar = "\uE787", Link = "\uE71B", Shelf = "\uE7B8", Check = "\uE73E", Failed = "\uE783", Charging = "\uE945";
     public const string File = "\uE8A5", Folder = "\uE8B7", Files = "\uF571";
     public const string Brightness = "\uE706";
+    public const string TaskView = "\uE7C4", Widgets = "\uF246";
+    public const string Airplane = "\uE709", NightLight = "\uE793", Hotspot = "\uE88A", Cast = "\uEC15", Project = "\uEBC6", Captions = "\uE7F0", Cut = "\uE8C6", Add = "\uE710";
     public const string App = "\uECAA", More = "\uE712", Cable = "\uE839", NoNetwork = "\uF384";
     public const string VolumeOff = "\uE74F", Bluetooth = "\uE702", Quiet = "\uE708", Back = "\uE72B", Computer = "\uE770";
-    public const string Settings = "\uE713", Picture = "\uEB9F", Video = "\uE714", Web = "\uE774", Open = "\uE8A7", Admin = "\uE7EF", OpenFolder = "\uE838", Copy = "\uE8C8", Pin = "\uE718", Unpin = "\uE77A", Person = "\uE77B", Power = "\uE7E8", Restart = "\uE777", Frost = "\uEA38", SignOut = "\uF3B1", Bin = "\uE74D", Taskbar = "\uE90E", Enter = "\uE751";
+    public const string Settings = "\uE713", Picture = "\uEB9F", Video = "\uE714", Web = "\uE774", Open = "\uE8A7", Admin = "\uE7EF", OpenFolder = "\uE838", Copy = "\uE8C8", Pin = "\uE718", Unpin = "\uE77A", Person = "\uE77B", Power = "\uE7E8", Restart = "\uE777", Frost = "\uEA38", SignOut = "\uF3B1", Bin = "\uE74D", Taskbar = "\uE90E", Enter = "\uE751", MoveTo = "\uE8DE", NewFolder = "\uE8F4", Rename = "\uE8AC";
     public const string Lock = "\uE72E", Eye = "\uE7B3", EyeOff = "\uED1A", Spatial = "\uF61F";
     public const string Mouse = "\uE962", Keyboard = "\uE92E", Phone = "\uE8EA", Gamepad = "\uE7FC", Watch = "\uE916";
 

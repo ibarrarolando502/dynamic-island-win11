@@ -178,11 +178,27 @@ sealed unsafe class InputLanguage : IInputLanguage, IDisposable
 /// <param name="shell">Чьё окно сделать активным, чтобы нажатие дошло и при программе с правами администратора.</param>
 sealed class DockActions(ShellMessages shell) : IDockActions
 {
-    public void OpenStartMenu()
+    public void OpenStartMenu() => Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X);
+    public void OpenTaskView() => Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_TAB);
+    public void OpenWidgets() => Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_W);
+
+    public void Open(QuickItem item)
     {
-        if (Keyboard.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X)) return;
+        switch (item)
+        {
+            case QuickItem.Cast: Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_K); break;
+            case QuickItem.Project: Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_P); break;
+            case QuickItem.Captions: Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_CONTROL, VIRTUAL_KEY.VK_L); break;
+            case QuickItem.Screenshot: Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_SHIFT, VIRTUAL_KEY.VK_S); break;
+        }
+    }
+
+    /// <summary>Нажатие не дошло бы до программы с правами администратора: тогда вперёд сначала выходит своё невидимое окно.</summary>
+    void Press(params ReadOnlySpan<VIRTUAL_KEY> keys)
+    {
+        if (Keyboard.Press(keys)) return;
         PInvoke.SetForegroundWindow((HWND)shell.Hwnd);
-        Keyboard.Press(VIRTUAL_KEY.VK_LWIN, VIRTUAL_KEY.VK_X);
+        Keyboard.Press(keys);
     }
 
     public void OpenNetworks() => Explorer.Run("ms-availablenetworks:", null, null);
@@ -207,6 +223,27 @@ sealed class DockActions(ShellMessages shell) : IDockActions
 
     public void OpenTaskManager() => Explorer.Run("taskmgr.exe", null, null);
     public void OpenWindowsSettings(string page) => Explorer.Run($"ms-settings:{page}", null, null);
+}
+
+/// <summary>Мини-приложения Windows. Рисует их её собственный пакет, и в иной Windows его нет: удалили или запретили.</summary>
+static class Widgets
+{
+    const string Family = "MicrosoftWindows.Client.WebExperience_cw5n1h2txyewy";
+
+    public static bool AreHere => Packages.NameOf(Family) is not null && !IsBarred;
+
+    static bool IsBarred
+    {
+        get
+        {
+            try
+            {
+                using var policy = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Policies\Microsoft\Dsh");
+                return policy?.GetValue("AllowNewsAndInterests") is 0;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) { return false; }
+        }
+    }
 }
 
 /// <summary>Игра ли это. Windows ведёт список игр для своего игрового режима, а человек, который играет, курсором у края экрана целится, а не зовёт панель.</summary>

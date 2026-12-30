@@ -139,7 +139,7 @@ public class DockRowTests
     static AppInfo App(string id) => new(id, id, "", null);
     static (AppInfo, AppWindow) Window(AppInfo app, nint handle) => (app, new(handle, $"окно {handle}"));
 
-    IReadOnlyList<DockApp> Arrange(AppInfo[] pins, (AppInfo, AppWindow)[] windows, nint active = 0, params nint[] calling) => _row.Arrange(pins, windows, active, calling.ToHashSet());
+    IReadOnlyList<DockApp> Arrange(AppInfo[]? pins, (AppInfo, AppWindow)[] windows, nint active = 0, params nint[] calling) => _row.Arrange(pins, windows, active, calling.ToHashSet());
 
     static void AssertRow(string expected, IReadOnlyList<DockApp> row) => Assert.Equal(expected, string.Join(' ', row.Select(app => $"{app.Id}{(app.IsPinned ? "*" : "")}{app.Windows.Count}")));
 
@@ -160,8 +160,90 @@ public class DockRowTests
     [Fact]
     public void UnpinnedStaysWhileRunning()
     {
-        Arrange([Edge], [Window(Edge, 1), Window(Game, 2)]);
-        AssertRow("game1 MSEdge1", Arrange([], [Window(Edge, 1), Window(Game, 2)]));
+        Arrange([Edge, Files], [Window(Edge, 1), Window(Game, 2)]);
+        AssertRow("MSEdge1 Microsoft.Windows.Explorer*0 game1", Arrange([Files], [Window(Edge, 1), Window(Game, 2)])); // и место у неё прежнее
+        AssertRow("Microsoft.Windows.Explorer*0 game1", Arrange([Files], [Window(Game, 2)]));
+    }
+
+    [Fact]
+    public void PinnedWhileRunningKeepsItsPlace()
+    {
+        Arrange([Edge], [Window(Notes, 3), Window(Game, 2)]);
+        AssertRow("MSEdge*0 game1 notes*1", Arrange([Edge, Notes], [Window(Notes, 3), Window(Game, 2)]));
+        AssertRow("MSEdge*0 game1 notes*0", Arrange([Edge, Notes], [Window(Game, 2)])); // закрыли последнее окно, а место осталось
+        AssertRow("MSEdge*0 notes*0", Arrange([Edge, Notes], []));
+    }
+
+    [Fact]
+    public void WindowsOfOneAppShareOnePlace()
+    {
+        var row = Arrange([Files], [Window(Files, 3), Window(Game, 2), Window(Files, 1)], active: 1);
+        AssertRow("Microsoft.Windows.Explorer*2 game1", row);
+        Assert.True(row[0].IsActive);
+        Assert.Equal([3, 1], row[0].Windows.Select(window => window.Handle));
+    }
+
+    [Fact]
+    public void PinsThatCameLaterStandFirst()
+    {
+        AssertRow("game1 MSEdge1", Arrange(null, [Window(Edge, 2), Window(Game, 1)])); // закреплённых ещё читают
+        Assert.False(_row.KnowsPins); // и записывать порядок по такому ряду нельзя
+        AssertRow("Microsoft.Windows.Explorer*0 MSEdge*1 game1", Arrange([Files, Edge], [Window(Edge, 2), Window(Game, 1)]));
+        Assert.True(_row.KnowsPins);
+    }
+
+    [Fact]
+    public void MovedStayWhereTheyWerePut()
+    {
+        (AppInfo, AppWindow)[] open = [Window(Notes, 3), Window(Game, 2)];
+        Arrange([Edge, Files], open);
+        Assert.True(_row.Move("GAME", 0));
+        Assert.False(_row.Move("game", 0));
+        Assert.False(_row.Move("нет такой", 1));
+        AssertRow("game1 MSEdge*0 Microsoft.Windows.Explorer*0 notes1", Arrange([Edge, Files], open));
+        Assert.True(_row.Move("MSEdge", 99)); // дальше конца не бывает
+        Assert.Equal(["game", "Microsoft.Windows.Explorer", "notes", "MSEdge"], _row.Order);
+        AssertRow("game1 Microsoft.Windows.Explorer*0 notes1 MSEdge*0", Arrange([Files, Edge], open)); // закреплённые переставлены и в своём списке
+        AssertRow("game1 Microsoft.Windows.Explorer*0 notes1 MSEdge*0 paint*0", Arrange([Files, Edge, App("paint")], open)); // новая — за последней закреплённой
+        AssertRow("Microsoft.Windows.Explorer*0 notes1 MSEdge*0", Arrange([Files, Edge], [Window(Notes, 3)]));
+    }
+
+    [Fact]
+    public void OwnOrderOfPinsWins()
+    {
+        Arrange([Edge, Files], [Window(Game, 1)]);
+        _row.Move("game", 1);
+        AssertRow("Microsoft.Windows.Explorer*0 game1 MSEdge*0", Arrange([Files, Edge], [Window(Game, 1)])); // порядок пришёл из настроек, а чужое место среди них осталось
+    }
+
+    [Fact]
+    public void RecognizedPinStaysAmongItsNeighbours()
+    {
+        const string byPath = "{GUID}\\steam.exe", own = "Valve.Steam.Client";
+        Arrange([Edge, App(byPath)], [Window(Game, 1)]);
+        _row.Move("game", 1);
+        _row.Rename(byPath, own); // узнали по окну, как она себя зовёт
+        AssertRow($"MSEdge*0 game1 {own}*1", Arrange([Edge, App(own)], [Window(App(own), 2), Window(Game, 1)]));
+        _row.Rename("нет такой", "другая");
+        _row.Rename("game", own); // под новым именем уже стоит: второго места не бывает
+        Assert.Equal(["MSEdge", own], _row.Order);
+    }
+
+    [Fact]
+    public void PinRecognizedLateKeepsItsPlace()
+    {
+        const string byPath = "{GUID}\\steam.exe", own = "Valve.Steam.Client";
+        AssertRow($"MSEdge*0 {byPath}*0 Microsoft.Windows.Explorer*0 {own}1", Arrange([Edge, App(byPath), Files], [Window(App(own), 1)])); // окно уже есть, а чьё оно, узнают чуть позже
+        _row.Rename(byPath, own);
+        AssertRow($"MSEdge*0 {own}*1 Microsoft.Windows.Explorer*0", Arrange([Edge, App(own), Files], [Window(App(own), 1)]));
+    }
+
+    [Fact]
+    public void RenamedPinKeepsItsPlace()
+    {
+        Arrange([Edge, App("{GUID}\\steam.exe"), Files], [Window(Game, 1)]);
+        _row.Move("game", 2);
+        AssertRow("MSEdge*0 Valve.Steam.Client*1 game1 Microsoft.Windows.Explorer*0", Arrange([Edge, App("Valve.Steam.Client"), Files], [Window(Game, 1), Window(App("Valve.Steam.Client"), 2)])); // окна зовут программу иначе, чем ярлык
     }
 
     [Fact]
@@ -182,7 +264,7 @@ public class DockLayoutTests
     [Fact]
     public void MatchesSample()
     {
-        float line = DockLayout.LineAt(4, DockLayout.Cell), side = DockLayout.SideWidth(4, 49);
+        float line = DockLayout.LineAt(4, DockLayout.AppsAt(1), DockLayout.Cell), side = DockLayout.SideWidth(4, 49);
         Assert.InRange(line, 305, 309);
         Assert.InRange(line + side, 508, 518);
         Assert.InRange(line + DockLayout.GlyphAt(0), 341, 345);
@@ -192,12 +274,29 @@ public class DockLayoutTests
     [Fact]
     public void ShrinksOnNarrowScreen()
     {
-        float side = DockLayout.SideWidth(4, 60);
-        Assert.Equal(DockLayout.Cell, DockLayout.CellFor(10, side, 1060));
-        float cell = DockLayout.CellFor(20, side, 1060);
+        float side = DockLayout.SideWidth(4, 60), left = DockLayout.AppsAt(3);
+        Assert.Equal(DockLayout.Cell, DockLayout.CellFor(10, left, side, 1060));
+        float cell = DockLayout.CellFor(18, left, side, 1060);
         Assert.InRange(cell, DockLayout.NarrowCell, DockLayout.Cell - 1);
-        Assert.True(DockLayout.LineAt(20, cell) + side <= 1060);
-        Assert.Equal(DockLayout.NarrowCell, DockLayout.CellFor(60, side, 1060));
-        Assert.True(DockLayout.LineAt(DockLayout.Capacity(side, 1060), DockLayout.NarrowCell) + side <= 1060);
+        Assert.True(DockLayout.LineAt(18, left, cell) + side <= 1060);
+        Assert.Equal(DockLayout.NarrowCell, DockLayout.CellFor(60, left, side, 1060));
+        Assert.True(DockLayout.LineAt(DockLayout.Capacity(left, side, 1060), left, DockLayout.NarrowCell) + side <= 1060);
+        Assert.True(DockLayout.Capacity(DockLayout.AppsAt(0), side, 1060) > DockLayout.Capacity(left, side, 1060)); // без кнопок программ помещается больше
     }
+
+    [Fact]
+    public void AppsStandRightAfterTheButtons()
+    {
+        Assert.Equal(DockLayout.ButtonAt(0), DockLayout.AppsAt(0) + DockLayout.Cell / 2); // кнопок нет: первая программа на их месте
+        for (int buttons = 1; buttons <= 3; buttons++) Assert.InRange(DockLayout.AppsAt(buttons) + DockLayout.Cell / 2 - DockLayout.ButtonAt(buttons - 1), DockLayout.Cell, DockLayout.Cell + 1);
+    }
+
+    [Theory]
+    [InlineData(-500, 0)]
+    [InlineData(100, 0)]
+    [InlineData(145.9f, 0)]
+    [InlineData(146.1f, 1)]
+    [InlineData(230, 2)]
+    [InlineData(9000, 3)]
+    public void CarriedIconStandsOverThePlaceUnderIt(float middle, int place) => Assert.Equal(place, DockLayout.PlaceAt(middle, 100, DockLayout.Cell, 4));
 }

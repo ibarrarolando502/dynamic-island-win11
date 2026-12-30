@@ -80,9 +80,9 @@ static class Program
         }
 
         // Настройки — отдельное окно со своим процессом, см. Preferences.
-        if (args is [Preferences.SettingsApp.Argument])
+        if (args is [Preferences.SettingsApp.Argument, .. var page])
         {
-            Preferences.SettingsApp.Run();
+            Preferences.SettingsApp.Run(page);
             return;
         }
 

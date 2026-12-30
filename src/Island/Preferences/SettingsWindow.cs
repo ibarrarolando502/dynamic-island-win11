@@ -83,11 +83,17 @@ sealed unsafe class SettingsWindow : IDisposable
     public event Action<int, KeyModifiers>? Recorded;
     public event Action? Activated, Deactivated, ScaleChanged, CloseRequested;
 
+    /// <summary>Просьба открыть страницу: её номер приходит с сообщением.</summary>
+    public event Action<int>? PageAsked;
+    const uint OpenPage = PInvoke.WM_APP + 20;
+
     /// <summary>Поднимает окно, открытое другим процессом. Windows это разрешает: его только что запустили щелчком в трее.</summary>
-    public static void ShowExisting(string className)
+    /// <param name="page">Какую страницу в нём открыть; null — ту, что в нём и так.</param>
+    public static void ShowExisting(string className, int? page = null)
     {
         var window = PInvoke.FindWindow(className, null);
         if (window.IsNull) return;
+        if (page is { } its) PInvoke.PostMessage(window, OpenPage, (nuint)its, 0);
         if (PInvoke.IsIconic(window)) PInvoke.ShowWindow(window, SHOW_WINDOW_CMD.SW_RESTORE);
         PInvoke.SetForegroundWindow(window);
     }
@@ -192,6 +198,9 @@ sealed unsafe class SettingsWindow : IDisposable
                 return new LRESULT(0);
             case PInvoke.WM_CHAR:
                 if (!char.IsControl((char)w.Value)) Typed?.Invoke((char)w.Value); // сочетания с Ctrl тоже дают «буквы»
+                return new LRESULT(0);
+            case OpenPage:
+                PageAsked?.Invoke((int)w.Value);
                 return new LRESULT(0);
             case KeyRecorder.Message:
                 Recorded?.Invoke((int)w.Value, (KeyModifiers)l.Value);

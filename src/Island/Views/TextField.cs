@@ -86,6 +86,9 @@ sealed class TextField : Control
     /// <summary>Клавиатура у этой строки.</summary>
     public bool IsTyping { get; private set; }
 
+    /// <summary>Клавиатуру на время одолжили другой строке той же карточки: курсор здесь не мигает.</summary>
+    public bool IsResting { get; set; }
+
     /// <summary>Вместо букв точки: в строке пароль. Скопировать его тогда тоже нельзя.</summary>
     public bool IsSecret { get; set; }
     string Shown => IsSecret ? new('\u25CF', _editor.Text.Length) : _editor.Text;
@@ -191,7 +194,7 @@ sealed class TextField : Control
             _caret.Offset = new(_painter.Align(new(_textLeft + caret - _scroll, (Size.Y - CaretHeight) / 2)), 0);
             _icon?.Set(_glyph!, IsTyping ? Palette.Ink : HintColor);
         }
-        bool hasCaret = IsTyping && look.Caret == look.Anchor;
+        bool hasCaret = IsTyping && !IsResting && look.Caret == look.Anchor;
         int blink = (int)((now - _changedAt + 0.001) / BlinkTime);
         _caret.IsVisible = hasCaret && blink % 2 == 0;
         return hasCaret ? _changedAt + (blink + 1) * BlinkTime : double.PositiveInfinity;

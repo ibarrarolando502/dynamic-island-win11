@@ -26,6 +26,8 @@ sealed class DockApps : IDockApps, IDisposable
     const double SecondLook = 1.5;
     /// <summary>Мигая, окно то просит внимания, то нет. Если за столько секунд новой просьбы не было, программа её отозвала.</summary>
     const double FlashTime = 1.2;
+    /// <summary>Столько секунд второй щелчок по значку ничего не запускает: программа, которую только что запустили, ещё не показала окна, а щелкнуть дважды рука привыкла.</summary>
+    const double LaunchTime = 1.5;
     const string Start = "shell:AppsFolder";
 
     static DockApps? s_instance;
@@ -42,11 +44,13 @@ sealed class DockApps : IDockApps, IDisposable
     readonly Dictionary<nint, int> _numbers = [];
     readonly List<nint> _recent = []; // с какими окнами работали, последнее первым. Порядок окон на экране не годится: окно «поверх всех» стоит в нём первым всегда
     readonly HashSet<nint> _asked = [], _calling = [];
+    readonly HashSet<nint> _ended = []; // их программу завершают: на панели им уже не место
     readonly int _iconSize = (int)MathF.Ceiling(2 * DockLayout.IconSize * PInvoke.GetDpiForSystem() / 96f);
     readonly AppSettings _settings = new();
     readonly TaskbarPins _own;
     readonly Dictionary<string, AppInfo> _drawn = new(StringComparer.OrdinalIgnoreCase); // закреплённые вместе со значками
-    AppInfo[] _pins = [];
+    AppInfo[]? _pins; // null, пока их не прочитали
+    (string App, double At) _launched = ("", double.NegativeInfinity);
     bool _isDisposed, _readsTitles;
     int _lastNumber, _pinsAsked;
 
@@ -111,6 +115,8 @@ sealed class DockApps : IDockApps, IDisposable
         if (_isDisposed || asked != _pinsAsked) return; // спросили ещё раз, и этот ответ уже старый
         if (windows is not null && _own.Meet([.. windows.Select(app => new TaskbarPin(app.Id, app.Name, app.Launch, app.File))]))
         {
+            Rename();
+            SortPins(); // в Windows закрепили открытую: на панели она уже стоит, и место у неё остаётся
             _settings.TaskbarSeen = _own.Seen;
             _settings.TaskbarPins = _own.Lines;
         }
@@ -123,8 +129,8 @@ sealed class DockApps : IDockApps, IDisposable
     void ShowPins()
     {
         ListPins();
-        Log.Write("панель", $"закреплено программ: {_pins.Length}");
-        Publish(Tasks());
+        Log.Write("панель", $"закреплено программ: {_own.Items.Count}");
+        Publish(Shown());
     }
 
     void ListPins()
@@ -142,9 +148,11 @@ sealed class DockApps : IDockApps, IDisposable
         {
             if (_own.Learn(app.Id, app.File, running.Select(its => its.Id)) is not { } shown) continue;
             if (_drawn.Remove(shown, out var drawn)) _drawn[app.Id] = drawn with { Id = app.Id };
+            _row.Rename(shown, app.Id); // место за ней то же
             isNew = true;
         }
         if (!isNew) return;
+        SortPins();
         _settings.TaskbarPins = _own.Lines;
         ListPins();
         DrawPins(); // значок могли как раз рисовать под прежним именем
@@ -156,7 +164,7 @@ sealed class DockApps : IDockApps, IDisposable
     /// <summary>Рисует значки тем, кого закрепили здесь: в списке Windows их нет, и вместе с ним они не приходят.</summary>
     async void DrawPins()
     {
-        AppInfo[] blank = [.. _pins.Where(pin => pin.Icon is null)];
+        AppInfo[] blank = [.. (_pins ?? []).Where(pin => pin.Icon is null)];
         if (blank.Length == 0) return;
         var answers = await AppHelper.ProgramsAsync([.. blank.Select(pin => LaunchOf(pin) is var launch && launch.StartsWith(Start + '\\', StringComparison.OrdinalIgnoreCase) ? launch[(Start.Length + 1)..] : launch)], _iconSize);
         if (_isDisposed || answers is null) return;
@@ -174,7 +182,7 @@ sealed class DockApps : IDockApps, IDisposable
 
     void Look(double now)
     {
-        var windows = Tasks();
+        var windows = Shown();
         Forget();
         foreach (var (window, at) in _calmAt.ToArray())
         {
@@ -217,6 +225,7 @@ sealed class DockApps : IDockApps, IDisposable
             _asked.Remove(gone);
             _calling.Remove(gone);
             _recent.Remove(gone);
+            _ended.Remove(gone);
         }
         if (_known.Count <= _owners.Count) return;
         var needed = _owners.Values.ToHashSet(ReferenceEqualityComparer.Instance);
@@ -238,9 +247,8 @@ sealed class DockApps : IDockApps, IDisposable
             var answer = answers?.ElementAtOrDefault(i);
             if (isFirst) _askAt[window] = Clock.Now + SecondLook;
             else if (answer is null) continue;
-            // Помощник не справился. Без значка окно пропало бы из виду совсем, поэтому программа называется по своему файлу.
-            var app = answer ?? (WindowOwner.PathOf((HWND)window) is { } path ? new(path, Path.GetFileNameWithoutExtension(path), path, null) : new($"{window}", TitleOf((HWND)window), "", null));
-            if (_owners.Values.FirstOrDefault(known => known.Id == app.Id && (known.Icon, app.Icon) is ({ } a, { } b) && a.IsSame(b)) is { } same) app = same; // две одинаковые картинки не нужны
+            var app = answer ?? AppHelper.Guess(window); // помощник не справился, а без значка окно пропало бы из виду совсем
+            if (_owners.Values.FirstOrDefault(known => known.Id == app.Id && (known.Icon, app.Icon) is ({ } a, { } b) && a.IsSame(b)) is { } same) app = app with { Icon = same.Icon } is var one && one == same ? same : one; // две одинаковые картинки не нужны, а файл программа иной раз называет только со второго раза, и по нему узнают закреплённую
             _owners[window] = app;
             if (answer is not null) _known[KeyOf(window)] = app;
         }
@@ -248,16 +256,30 @@ sealed class DockApps : IDockApps, IDisposable
     }
 
     /// <summary>Окна, которым место на панели, сверху вниз. Правила те же, что у панели Windows.</summary>
-    static List<nint> Tasks()
+    /// <param name="withHidden">Вместе с теми, что на других рабочих столах.</param>
+    static List<nint> Tasks(bool withHidden = false)
     {
         var tasks = new List<nint>();
         foreach (var window in WindowOwner.All())
-            if (IsTask(window)) tasks.Add(window);
+        {
+            if (!IsTask(window, withHidden)) continue;
+            nint its = WindowOwner.RealOf(window);
+            if (!tasks.Contains(its)) tasks.Add(its);
+        }
+        return tasks;
+    }
+
+    /// <summary>То же, но без тех, кого как раз завершают.</summary>
+    List<nint> Shown()
+    {
+        var tasks = Tasks();
+        if (_ended.Count > 0) tasks.RemoveAll(_ended.Contains);
         return tasks;
     }
 
     /// <summary>Обычное окно программы: такому место на панели, а меню и подсказкам нет.</summary>
-    internal static unsafe bool IsTask(HWND window)
+    /// <param name="withHidden">Считать и то, которое Windows сейчас скрывает: оно на другом рабочем столе.</param>
+    internal static unsafe bool IsTask(HWND window, bool withHidden = false)
     {
         if (!PInvoke.IsWindowVisible(window)) return false;
         var style = StyleOf(window);
@@ -265,7 +287,7 @@ sealed class DockApps : IDockApps, IDisposable
         if (style.HasFlag(WINDOW_EX_STYLE.WS_EX_TOOLWINDOW)) return false;
         fixed (char* deleted = "ITaskList_Deleted") if (!PInvoke.GetProp(window, deleted).IsNull) return false; // программа сама попросила убрать его с панели: ITaskbarList.DeleteTab
         uint cloaked = 0;
-        if (PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(uint)).Succeeded && cloaked != 0) return false;
+        if (!withHidden && PInvoke.DwmGetWindowAttribute(window, DWMWINDOWATTRIBUTE.DWMWA_CLOAKED, &cloaked, sizeof(uint)).Succeeded && cloaked != 0) return false;
         const int length = 40;
         char* name = stackalloc char[length];
         return new ReadOnlySpan<char>(name, PInvoke.GetClassName(window, name, length)) is not ("Windows.UI.Core.CoreWindow" or "Progman" or "WorkerW" or "Shell_TrayWnd" or "Shell_SecondaryTrayWnd");
@@ -288,7 +310,7 @@ sealed class DockApps : IDockApps, IDisposable
     {
         var window = DockWindow.Foreground;
         if (window.IsNull) return _recent.Count > 0 && IsOpen((HWND)_recent[0]) ? _recent[0] : 0;
-        return IsTask(window) ? window : PInvoke.GetAncestor(window, GET_ANCESTOR_FLAGS.GA_ROOTOWNER);
+        return WindowOwner.RealOf(IsTask(window) ? window : PInvoke.GetAncestor(window, GET_ANCESTOR_FLAGS.GA_ROOTOWNER));
     }
 
     /// <summary>С чем в этом окне сейчас работают: у него может быть открыт диалог, и само оно тогда не отвечает.</summary>
@@ -328,10 +350,18 @@ sealed class DockApps : IDockApps, IDisposable
     {
         // Активного окна всё нет — значит, программа, по которой щёлкнули перед этим, ещё думает. Щелчок по прежней тогда просит её вернуться, а не свернуться.
         nint active = Keyboard.WaitForActive().IsNull ? 0 : Active();
-        if (!app.IsRunning) OpenNew(app);
+        if (!app.IsRunning) Launch(app);
         else if (!app.Windows.Any(window => window.Handle == active)) Activate(app.Windows[0].Handle);
         else if (app.Windows.Count == 1) Order(active, PInvoke.SC_MINIMIZE);
         else Activate(app.Windows.Last(window => window.Handle != active).Handle); // то, с которым не работали дольше всех: так щелчками обходятся все
+    }
+
+    /// <summary>Запускает программу, у которой окон ещё нет.</summary>
+    void Launch(DockApp app)
+    {
+        if (app.Id == _launched.App && Clock.Now - _launched.At < LaunchTime) return;
+        _launched = (app.Id, Clock.Now);
+        OpenNew(app);
     }
 
     public void OpenNew(DockApp app)
@@ -344,15 +374,47 @@ sealed class DockApps : IDockApps, IDisposable
 
     public void Activate(nint handle)
     {
-        var window = (HWND)handle;
+        var window = WindowOwner.ShownOf((HWND)handle);
         // Окном программы с правами администратора управлять впрямую нельзя, а попросить развернуться можно.
-        if (PInvoke.IsIconic(window) && !PInvoke.ShowWindowAsync(window, SHOW_WINDOW_CMD.SW_RESTORE)) Order(handle, PInvoke.SC_RESTORE);
+        if (PInvoke.IsIconic(window) && !PInvoke.ShowWindowAsync(window, SHOW_WINDOW_CMD.SW_RESTORE)) Order(window, PInvoke.SC_RESTORE);
         PInvoke.SetForegroundWindow(Front(window));
     }
 
     public void Close(nint window) => Order(window, PInvoke.SC_CLOSE);
 
-    static void Order(nint window, uint command) => PInvoke.PostMessage((HWND)window, PInvoke.WM_SYSCOMMAND, command, 0);
+    public async void End(DockApp app)
+    {
+        if (!app.IsRunning) return;
+        // Окна на других рабочих столах на панели не видны, но они есть: своим тоже нужно дать закрыться самим, а чужие говорят, что процесс не только её.
+        var all = Tasks(withHidden: true);
+        var keys = app.Windows.Select(window => KeyOf(window.Handle)).ToHashSet();
+        nint[] windows = [.. app.Windows.Select(window => window.Handle).Union(all.Where(window => keys.Contains(KeyOf(window))))], others = [.. all.Except(windows)];
+        _ended.UnionWith(windows); // закончит она чуть погодя, а с панели пропадает сразу
+        Publish(Shown());
+        await Task.Run(() => TaskEnd.Run(windows, app.Id, app.Info.File, others));
+        if (_isDisposed) return;
+        _ended.ExceptWith(windows); // если какое-то закрыть не вышло, оно вернётся
+        LookSoon();
+        Changed?.Invoke(); // на панели всё то же, но окон теперь нет на самом деле, и поиску пора запомнить, что программу закрыли
+    }
+
+    public void Move(DockApp app, int place)
+    {
+        if (!_row.Move(app.Id, place)) return;
+        if (SortPins())
+        {
+            _settings.TaskbarPins = _own.Lines;
+            ListPins();
+        }
+        Publish(Shown());
+    }
+
+    /// <summary>Закреплённые стоят теперь так, как на панели: таким их порядок и запомнится. Пока их там ещё нет, судить по ней нельзя: сохранённый порядок пропал бы.</summary>
+    /// <returns>true, если он стал другим.</returns>
+    bool SortPins() => _row.KnowsPins && _own.Arrange(_row.Order);
+
+    /// <summary>Просит окно сделать то же, что и его собственные кнопки. Зависшему передаёт это Windows: просят того, кого она показывает вместо него.</summary>
+    static void Order(nint window, uint command) => PInvoke.PostMessage(WindowOwner.ShownOf((HWND)window), PInvoke.WM_SYSCOMMAND, command, 0);
 
     /// <summary>Закрепляет на своей панели: в список самой Windows другим программам хода нет.</summary>
     public async void Pin(DockApp app, bool isPinned, string file = "")
@@ -365,9 +427,36 @@ sealed class DockApps : IDockApps, IDisposable
         }
         if (!(isPinned ? _own.Add(new(app.Id, app.Info.Name, app.Info.Launch, app.Info.File)) : _own.Remove(app.Id))) return;
         if (isPinned && app.Info.Icon is not null) _drawn[app.Id] = app.Info;
+        SortPins(); // открытая уже стоит на панели, и место у неё остаётся
         _settings.TaskbarPins = _own.Lines;
         ShowPins();
         DrawPins();
+    }
+
+    public void Renew(IReadOnlyCollection<Found> programs, IReadOnlySet<string> before)
+    {
+        if (!_own.Renew(programs, before, pin => pin.Launch.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && Path.IsPathFullyQualified(pin.Launch) && (SearchPrograms.IsFar(pin.Launch) || File.Exists(pin.Launch)))) return;
+        Rename();
+        SortPins(); // открытая могла уже стоять и отдельно, под новым именем
+        _settings.TaskbarPins = _own.Lines;
+        ShowPins();
+        DrawPins();
+    }
+
+    /// <summary>Обновившиеся закреплённые зовутся теперь иначе, см. <see cref="TaskbarPins.Renewed"/>. Место и значок у них прежние, и окна прежней версии, пока она ещё открыта, стоят под ним же.</summary>
+    void Rename()
+    {
+        foreach (var (was, now) in _own.Renewed)
+        {
+            _row.Rename(was, now);
+            if (_drawn.Remove(was, out var drawn) && _own.Items.FirstOrDefault(pin => pin.Shown == now) is { } pin) _drawn[now] = new(now, pin.Name, pin.Launch, drawn.Icon, pin.File);
+            foreach (var old in _owners.Values.Where(its => its.Id.Equals(was, StringComparison.OrdinalIgnoreCase)).Distinct(ReferenceEqualityComparer.Instance).Cast<AppInfo>().ToArray())
+            {
+                var its = old with { Id = now };
+                foreach (nint window in _owners.Where(pair => ReferenceEquals(pair.Value, old)).Select(pair => pair.Key).ToArray()) _owners[window] = its;
+                foreach (var key in _known.Where(pair => ReferenceEquals(pair.Value, old)).Select(pair => pair.Key).ToArray()) _known[key] = its;
+            }
+        }
     }
 
     public async Task<IReadOnlyList<AppTask>> TasksOf(DockApp app) => await AppHelper.TasksAsync(app.Id) ?? [];

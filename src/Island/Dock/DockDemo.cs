@@ -13,7 +13,7 @@ static class DockDemo
     {
         var apps = new Apps();
         var search = new Search(apps);
-        return new(apps, new Tray(), new Network(), new Radios(), new Wifi(), new Bluetooth(), new Quiet(), new Mixer(), new Spatial(), search, new Start(apps), new Keys(), new Language(), new Actions());
+        return new(apps, new Tray(), new Network(), new Radios(), new Wifi(), new Bluetooth(), new Quiet(), new Switches(), new Mixer(), new Spatial(), search, new Start(apps), new Keys(), new Language(), new Actions(), monitor => new Screen()) { IsDemo = true };
     }
 
     sealed class Apps : IDockApps
@@ -94,6 +94,27 @@ static class DockDemo
         {
             if (isPinned) _pins.Add(app.Id);
             else _pins.Remove(app.Id);
+            Sort();
+            Publish();
+        }
+
+        public void Move(DockApp app, int place)
+        {
+            _row.Move(app.Id, place);
+            Sort();
+            Publish();
+        }
+
+        void Sort()
+        {
+            string[] sorted = [.. _pins.OrderBy(id => _row.Order.TakeWhile(its => its != id).Count())];
+            _pins.Clear();
+            _pins.AddRange(sorted);
+        }
+
+        public void End(DockApp app)
+        {
+            _windows.RemoveAll(its => its.App == app.Id);
             Publish();
         }
 
@@ -105,6 +126,7 @@ static class DockDemo
             Publish();
         }
 
+        public void Renew(IReadOnlyCollection<Found> programs, IReadOnlySet<string> before) { }
         public Task<IReadOnlyList<AppTask>> TasksOf(DockApp app) => Task.FromResult<IReadOnlyList<AppTask>>(app.Id == "edge" ? [new(L("Новое окно InPrivate", "New InPrivate window"), "", "", "")] : []);
         public void Run(AppTask task) { }
     }
@@ -297,6 +319,25 @@ static class DockDemo
         }
     }
 
+    /// <summary>Отвечают не сразу, а хот-спот отказывает.</summary>
+    sealed class Switches : IQuickSwitches
+    {
+        readonly Dictionary<QuickItem, SwitchState> _states = new() { [QuickItem.Airplane] = default, [QuickItem.NightLight] = new(IsOn: true, IsBusy: false), [QuickItem.Hotspot] = default };
+        public SwitchState? this[QuickItem item] => _states.TryGetValue(item, out var state) ? state : null;
+        public event Action? Changed;
+        public void Load(IEnumerable<QuickItem> items) { }
+
+        public async void Set(QuickItem item, bool isOn)
+        {
+            const int time = 500;
+            _states[item] = new(isOn, IsBusy: true);
+            Changed?.Invoke();
+            await Task.Delay(time);
+            _states[item] = new(isOn && item != QuickItem.Hotspot, IsBusy: false);
+            Changed?.Invoke();
+        }
+    }
+
     sealed class Mixer : IMixerService
     {
         MixerItem[] _items = [new("edge", "Microsoft Edge", null, 1, false), new("music", L("Музыка с очень длинным названием, которое не помещается", "Music with a very long name that doesn't fit"), null, 0.7f, false), new("chat", "Discord", null, 0.45f, true), new("", L("Системные звуки", "System sounds"), null, 1, false)];
@@ -448,22 +489,28 @@ static class DockDemo
         static readonly string[] s_names =
         [
             "Adobe Photoshop", "Blender", "Discord", "Docker Desktop", "Epic Games Launcher", "Figma", "Git Bash", "GitHub Desktop", "Google Chrome", "Kodi", "Minecraft Launcher", "Mozilla Firefox", "Node.js", "Obsidian", "Photoshop Beta", "Python 3.14", "Steam", "Telegram",
-            "Visual Studio Code", "VLC media player", "WinRAR", "Zoom", "7-Zip", L("Диспетчер задач", "Task Manager"), L("Камера", "Camera"), L("Командная строка", "Command Prompt"), L("Медиаплеер", "Media Player"), L("Настройки", "Settings"), L("Ножницы", "Snipping Tool"),
-            L("Панель управления", "Control Panel"), L("Подключение к удалённому рабочему столу", "Remote Desktop Connection"), L("Просмотр событий", "Event Viewer"), L("Редактор реестра", "Registry Editor"), L("Службы", "Services"), L("Экранная клавиатура", "On-Screen Keyboard"),
+            "Visual Studio Code", "VLC media player", "WinRAR", "Zoom", "7-Zip", L("Камера", "Camera"), L("Медиаплеер", "Media Player"), L("Ножницы", "Snipping Tool"),
+        ];
+        static readonly string[] s_tools =
+        [
+            L("Диспетчер задач", "Task Manager"), L("Командная строка", "Command Prompt"), L("Настройки", "Settings"), L("Панель управления", "Control Panel"), L("Подключение к удалённому рабочему столу", "Remote Desktop Connection"), L("Просмотр событий", "Event Viewer"),
+            L("Редактор реестра", "Registry Editor"), L("Службы", "Services"), L("Экранная клавиатура", "On-Screen Keyboard"),
         ];
 
         readonly StartPins _pins = new([]);
+        readonly Found[] _all;
 
         public Start(Apps apps)
         {
-            Found[] own = [.. apps.Items.Concat([]).Select(app => new Found(FoundKind.App, app.Info.Name, app.Info.Launch, app.Info.Launch.EndsWith(".exe", StringComparison.Ordinal) ? app.Info.Launch : "", CanElevate: true))];
-            Found[] all = [.. own, .. s_names.Select(name => new Found(FoundKind.App, name, "app:" + name, CanElevate: name.Length % 2 == 0))];
-            foreach (var its in own.Concat(all.Where((_, i) => i % 4 == 1))) _pins.Add(its);
-            (Pins, Programs) = (_pins.Items.ToArray(), StartList.Group(all));
+            Found[] own = [.. apps.Items.Concat([]).Select(app => new Found(FoundKind.App, app.Info.Name, app.Info.Launch, app.Info.Launch.EndsWith(".exe", StringComparison.Ordinal) ? app.Info.Launch : "", CanElevate: true, Category: app.Id == "explorer" ? AppCategory.System : AppCategory.User))];
+            _all = [.. own, .. s_names.Select(name => new Found(FoundKind.App, name, "app:" + name, CanElevate: name.Length % 2 == 0)), .. s_tools.Select(name => new Found(FoundKind.App, name, "app:" + name, CanElevate: name.Length % 2 == 0, Category: AppCategory.System))];
+            foreach (var its in own.Concat(_all.Where((_, i) => i % 4 == 1))) _pins.Add(its);
+            (Pins, Programs) = (_pins.Items.ToArray(), Folders.Sort(_all));
         }
 
         public IReadOnlyList<Found> Pins { get; private set; }
-        public IReadOnlyList<StartLetter> Programs { get; }
+        public IReadOnlyList<StartGroup> Programs { get; private set; }
+        public StartFolders Folders { get; } = new([]);
         public event Action? Changed;
         public void Open(int rowSide, int tileSide) { }
         public void Prepare(int rowSide, int tileSide) { }
@@ -472,6 +519,13 @@ static class DockDemo
         public void Pin(Found item) => Change(_pins.Add(item));
         public void Unpin(Found item) => Change(_pins.Remove(item));
         public void Move(Found item, int place) => Change(_pins.Move(item, place));
+
+        public void Sort(Func<StartFolders, bool> change)
+        {
+            if (!change(Folders)) return;
+            Programs = Folders.Sort(_all);
+            Changed?.Invoke();
+        }
 
         void Change(bool isChanged)
         {
@@ -492,6 +546,21 @@ static class DockDemo
         public void OpenAccount() => Log.Write("пуск", $"учётная запись");
     }
 
+    /// <summary>Второй экран: яркость у него своя.</summary>
+    sealed class Screen : IBrightnessService
+    {
+        public float? Level { get; private set; } = 0.8f;
+        public event Action? Changed;
+        public event Action? Loaded { add { } remove { } }
+        public void Load() { }
+
+        public void SetLevel(float level)
+        {
+            Level = level;
+            Changed?.Invoke();
+        }
+    }
+
     sealed class Language : IInputLanguage
     {
         public string? Name => null;
@@ -504,6 +573,9 @@ static class DockDemo
         public void OpenNetworks() { }
         public void OpenStartMenu() { }
         public void NextLanguage() { }
+        public void OpenTaskView() => Log.Write("панель", $"представление задач");
+        public void OpenWidgets() => Log.Write("панель", $"мини-приложения");
+        public void Open(QuickItem item) => Log.Write("панель", $"{item}");
         public void ShowDesktop() { }
         public void OpenTaskManager() { }
         public void OpenWindowsSettings(string page) { }

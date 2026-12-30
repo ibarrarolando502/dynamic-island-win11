@@ -46,7 +46,8 @@ readonly record struct CardRow(string Text, Action Click, Action? Close = null, 
 sealed class RowsCard : DockCard
 {
     const float Side = 18, Edge = 9, RowHeight = 34, WordsHeight = 36, WordGap = 22, CrossRoom = 26, MinWidth = 150, MaxWidth = 340;
-    const int MaxRows = 11;
+    /// <summary>Больше строк в карточку не помещается.</summary>
+    public const int MaxRows = 11;
 
     readonly List<(ClickArea Area, Cross? Cross, ContainerVisual Visual, TextLabel Label, float Room)> _rows = [];
     Control? _lit;
@@ -91,10 +92,10 @@ sealed class RowsCard : DockCard
     /// <summary>Чьи окна стоят в первых строках. Пока они те же, карточку заново не собирают, даже если сменились заголовки.</summary>
     public IReadOnlyList<nint> Windows { get; init; } = [];
 
-    /// <summary>Меняет надписи первых строк на месте: у иных программ заголовок бежит, и список иначе мигал бы под курсором.</summary>
+    /// <summary>Меняет надписи окон на месте: у иных программ заголовок бежит, и список иначе мигал бы под курсором. Окон бывает больше, чем строк, а под ними стоят и другие: своё у строки окна — крестик.</summary>
     public void Rename(IReadOnlyList<string> names)
     {
-        for (int i = 0; i < Math.Min(names.Count, _rows.Count); i++) _rows[i].Label.Set(Painter.Shorten(names[i], TextStyle.Body, _rows[i].Room), Palette.Ink);
+        for (int i = 0; i < Math.Min(names.Count, _rows.Count) && _rows[i].Cross is not null; i++) _rows[i].Label.Set(Painter.Shorten(names[i], TextStyle.Body, _rows[i].Room), Palette.Ink);
     }
 
     public override double Update(double now)

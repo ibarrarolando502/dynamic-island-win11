@@ -92,7 +92,7 @@ static unsafe class ShellApps
     {
         if (!PInvoke.IsWindow(window)) return null;
         string? path = WindowOwner.PathOf(window), id = IdOf(window, out bool isDeclared) ?? path;
-        if (id is null) return new($"window:{(nint)window.Value}", "", "", WindowIcon.Take(window, size, IconPatience)); // защищённая программа не говорит о себе ничего
+        if (id is null) return AppHelper.Guess((nint)window.Value) with { Icon = WindowIcon.Take(window, size, IconPatience) }; // защищённая программа не говорит о себе ничего
         if (!s_started.TryGetValue(id, out var app)) s_started[id] = app = InStart(id, size);
         if (app is not null)
         {

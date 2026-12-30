@@ -23,6 +23,9 @@ abstract class QuickSheet(Painter painter) : DockCard(painter)
     readonly Dictionary<string, Strip> _known = [];
     readonly List<Strip> _next = [], _gone = [];
     List<Strip> _shown = [];
+    float _tall; // сколько полосы занимали, когда их ставили
+    float _scroll, _scrolled; // насколько страница пролистана и насколько была, когда их ставили
+    Thumb? _thumb; // нужна, только если страница не поместилась
     bool _isComposing;
 
     /// <summary>Ставит полосы сверху вниз, см. <see cref="Put{T}"/>, и пишет на них нынешнее.</summary>
@@ -56,6 +59,20 @@ abstract class QuickSheet(Painter painter) : DockCard(painter)
         return strip;
     }
 
+    /// <summary>Выше этого странице быть нельзя. На низком экране она видна не вся, и остальное листает колесо.</summary>
+    protected float Limit { get; init; } = float.PositiveInfinity;
+    float Full => FirstTop + _tall + Foot;
+    /// <summary>Не поместилась ли страница. С высотой карточки её не сравнить: та округлена до точек экрана.</summary>
+    bool IsLong => Full > Limit;
+
+    /// <returns>false, если страница видна вся и листать нечего.</returns>
+    protected bool Roll(int steps)
+    {
+        if (!IsLong) return false;
+        if (!IsPressed) _scroll = Math.Clamp(_scroll + steps * RowHeight, 0, MathF.Max(0, Full - Size.Y));
+        return true;
+    }
+
     /// <summary>Докуда страница уже заполнена.</summary>
     protected float RoomTaken => FirstTop + _next.Sum(strip => strip.Height);
     /// <summary>Сколько места осталось странице не выше <paramref name="limit"/>, если ниже встанет ещё столько.</summary>
@@ -71,16 +88,21 @@ abstract class QuickSheet(Painter painter) : DockCard(painter)
     {
         // Полоса могла появиться и пропасть, пока что-то держали нажатым: на страницу она так и не попала.
         foreach (string key in _known.Where(its => !_next.Contains(its.Value) && !_shown.Contains(its.Value)).Select(its => its.Key).ToArray()) _known.Remove(key);
-        if (_next.SequenceEqual(_shown)) return;
+        float tall = _next.Sum(strip => strip.Height);
+        if (_next.SequenceEqual(_shown) && tall == _tall && _scroll == _scrolled) return;
+        _tall = tall;
         bool isFirst = _shown.Count == 0;
         float before = Size.Y;
-        Fit(new(Width, FirstTop + _next.Sum(strip => strip.Height) + Foot));
+        Fit(new(Width, MathF.Min(Full, Limit)));
+        _scrolled = _scroll = IsLong ? Math.Clamp(_scroll, 0, MathF.Max(0, Full - Size.Y)) : 0;
+        if (IsLong && _thumb is null) Add((_thumb = new(Painter)).Visual);
+        _thumb?.Show(IsLong ? FirstTop : null, Size.Y - FirstTop - Foot, (int)_scroll, (int)Size.Y, (int)Full);
         float grown = isFirst ? 0 : Size.Y - before;
 
         foreach (var strip in _gone) Visual.Children.Remove(strip.Visual);
         _gone.Clear();
         foreach (var strip in _shown.Except(_next)) Drop(strip, grown);
-        float top = FirstTop;
+        float top = FirstTop - _scroll;
         foreach (var strip in _next)
         {
             if (!strip.IsPlaced) Insert(strip, top, isFirst);
@@ -147,7 +169,8 @@ class Strip(Painter painter, float height)
 {
     protected Painter Painter { get; } = painter;
     public ContainerVisual Visual { get; } = painter.Compositor.CreateContainerVisual();
-    public float Height { get; } = height;
+    /// <summary>Меняется разве что у плиток: их ряды прибавляются и убывают.</summary>
+    public float Height { get; protected set; } = height;
     public List<Control> Controls { get; } = [];
     /// <summary>Где полоса стоит на странице; NaN, пока её там нет.</summary>
     public float Top { get; private set; } = float.NaN;
@@ -291,7 +314,7 @@ sealed class RowStrip : Strip
 }
 
 /// <summary>Слово, которое нажимают. В отличие от <see cref="WordButton"/>, его меняют на ходу.</summary>
-sealed class Word : Control
+class Word : Control
 {
     const float Line = 20;
 
@@ -414,6 +437,8 @@ enum RowMark
     Lock,
     /// <summary>Ведёт дальше.</summary>
     Further,
+    /// <summary>Щелчок по строке это уберёт или добавит.</summary>
+    Remove, Add,
 }
 
 /// <summary>Что написано в строке.</summary>
@@ -479,7 +504,7 @@ sealed class SheetRow : Control
         _detail.Place(new(Text + left, 0));
         _detail.Set(_look.Detail.Length > 0 && room - left >= Least ? _painter.Shorten(_look.Detail, TextStyle.Caption, room - left) : "", Glass.Quiet);
         _note.Set(_look.Note, Glass.Quiet);
-        _mark.Set(_look.Mark switch { RowMark.Check => Icons.Check, RowMark.Lock => Icons.Lock, RowMark.Further => Icons.Right, _ => "" }, _look.Mark == RowMark.Check || _look.Mark == RowMark.Further && _isOver ? Palette.Ink : Glass.Quiet);
+        _mark.Set(_look.Mark switch { RowMark.Check => Icons.Check, RowMark.Lock => Icons.Lock, RowMark.Further => Icons.Right, RowMark.Remove => Icons.Close, RowMark.Add => Icons.Add, _ => "" }, _look.Mark == RowMark.Check || _look.Mark is not RowMark.Lock && _isOver ? Palette.Ink : Glass.Quiet);
     }
 
     public override void Hover(bool isOver)

@@ -4,6 +4,70 @@ namespace Island.Core.Tests;
 
 public class TaskbarPinsTests
 {
+    [Fact]
+    public void Updated_program_keeps_its_place_on_the_taskbar()
+    {
+        const string old = @"{7C5A40EF}\Hotspot Shield\12.18.0\bin\hsscp.exe", now = @"{7C5A40EF}\Hotspot Shield\13.1\bin\hsscp.exe", start = AppCategories.Start;
+        var pins = new TaskbarPins([], null);
+        pins.Add(new("MSEdge", "Edge", start + "MSEdge"));
+        pins.Add(new(old, "Shield", start + old, @"C:\Programs\Hotspot Shield\12.18.0\bin\hsscp.exe"));
+        pins.Add(new("Valve.Steam.Client", "Steam", @"C:\Pins\Steam.lnk"));
+        Found[] before = [new(FoundKind.App, "Edge", start + "MSEdge"), new(FoundKind.App, "Shield", start + old)], after = [before[0], new(FoundKind.App, "Shield", start + now, @"C:\Programs\Hotspot Shield\13.1\bin\hsscp.exe")];
+        Assert.False(pins.Renew(before[..1], Launches.Of(before), _ => false)); // её как раз обновляют
+        Assert.False(pins.Renew(after, Launches.Of(before), _ => true)); // прежняя версия на месте, и обе живут рядом
+        Assert.True(pins.Renew(after, Launches.Of(before), _ => false));
+        Assert.Equal([(old, now)], pins.Renewed);
+        Assert.False(pins.Renew(after, Launches.Of(before), _ => false));
+        Assert.Equal(["MSEdge", now, "Valve.Steam.Client"], pins.Items.Select(its => its.Id));
+        Assert.Equal((start + now, @"C:\Programs\Hotspot Shield\13.1\bin\hsscp.exe"), (pins.Items[1].Launch, pins.Items[1].File));
+        Assert.Equal(pins.Items, new TaskbarPins(pins.Lines, null).Items);
+    }
+
+    [Fact]
+    public void New_version_pinned_here_by_hand_takes_the_place_of_the_old_one()
+    {
+        TaskbarPin At(string version) => new($@"{{G}}\Tool\{version}\tool.exe", "Tool", $@"C:\Tool\{version}\tool.exe");
+        var pins = new TaskbarPins([], null);
+        pins.Meet([At("1.0"), Pin("edge")]);
+        pins.Add(At("1.1")); // программа обновилась, а её новое окно закрепили раньше, чем об этом узнали
+        Assert.Equal(3, pins.Items.Count);
+        Assert.True(pins.Meet([At("1.1"), Pin("edge")]));
+        Assert.Equal([At("1.1").Id, "edge"], pins.Items.Select(its => its.Id));
+        Assert.Equal([(At("1.0").Id, At("1.1").Id)], pins.Renewed);
+    }
+
+    [Fact]
+    public void Shortcut_left_from_the_old_version_is_not_launched()
+    {
+        const string old = @"{G}\Tool\1.0.0\tool.exe", now = @"{G}\Tool\2.0.0\tool.exe", link = @"C:\Pins\Tool.lnk";
+        Found[] programs = [new(FoundKind.App, "Tool", AppCategories.Start + now, @"C:\Tool\2.0.0\tool.exe")];
+        foreach (string file in (string[])[@"C:\Tool\1.0.0\tool.exe", ""])
+        {
+            var pins = new TaskbarPins([], null);
+            pins.Add(new(old, "Tool", link, file));
+            Assert.True(pins.Renew(programs, new HashSet<string>(), _ => false));
+            Assert.Equal(file.Length > 0 ? AppCategories.Start + now : link, pins.Items[0].Launch); // без файла — ярлык с параметрами, и заменить его нечем
+        }
+    }
+
+    [Fact]
+    public void Program_updated_in_Windows_is_neither_unpinned_nor_pinned_again()
+    {
+        TaskbarPin At(string name, string version) => new($@"{{G}}\{name}\{version}\its.exe", name, $@"C:\Pins\{name}.lnk", $@"C:\{name}\{version}\its.exe");
+        var pins = new TaskbarPins([], null);
+        pins.Meet([At("Shield", "1.0"), Pin("edge"), At("Cut", "3.1")]);
+        pins.Remove(At("Cut", "3.1").Id); // открепили только здесь
+        pins.Learn("window.of.shield", @"C:\Shield\1.0\its.exe", []);
+        Assert.True(pins.Meet([At("Shield", "1.1"), Pin("edge"), At("Cut", "3.2")]));
+        Assert.Equal([At("Shield", "1.1").Id, "edge"], pins.Items.Select(its => its.Id)); // место прежнее, а откреплённая не вернулась
+        Assert.Equal(("window.of.shield", @"C:\Shield\1.1\its.exe"), (pins.Items[0].Alias, pins.Items[0].File));
+        Assert.False(pins.Meet([At("Shield", "1.1"), Pin("edge"), At("Cut", "3.2")]));
+        Assert.Empty(pins.Renewed);
+        Assert.True(pins.Meet([At("Shield", "1.1"), Pin("edge")])); // а теперь её открепили и в Windows
+        Assert.True(pins.Meet([At("Shield", "1.1"), Pin("edge"), At("Cut", "3.2")]));
+        Assert.Equal(3, pins.Items.Count); // закрепили снова
+    }
+
     static TaskbarPin Pin(string id) => new(id, id.ToUpperInvariant(), $@"shell:AppsFolder\{id}");
     static string Names(TaskbarPins pins) => string.Join('|', pins.Items.Select(pin => pin.Id));
 
@@ -26,6 +90,30 @@ public class TaskbarPinsTests
         Assert.False(pins.Meet([Pin("edge"), Pin("explorer"), Pin("store")])); // открепили здесь, а в Windows он остался: не возвращается
         Assert.True(pins.Meet([Pin("explorer"), Pin("store"), Pin("paint")]));
         Assert.Equal("explorer|steam|paint", Names(pins));
+    }
+
+    [Fact]
+    public void Order_on_the_taskbar_is_remembered()
+    {
+        var pins = new TaskbarPins([], null);
+        pins.Meet([Pin("edge"), Pin("explorer"), Pin("store")]);
+        Assert.False(pins.Arrange(["game", "edge", "explorer", "notes", "store"])); // между ними стоят открытые, но сами они на местах
+        Assert.True(pins.Arrange(["STORE", "game", "edge", "explorer"]));
+        Assert.Equal("store|edge|explorer", Names(new(pins.Lines, pins.Seen)));
+        Assert.True(pins.Add(Pin("game")));
+        Assert.True(pins.Arrange(["store", "game", "edge", "explorer"])); // закрепили ту, что стояла среди них
+        Assert.Equal("store|game|edge|explorer", Names(pins));
+        Assert.False(pins.Meet([Pin("edge"), Pin("explorer"), Pin("store")])); // Windows о новом порядке не знает и вернуть прежний не может
+        Assert.True(pins.Arrange(["explorer"])); // чего на панели не видно, то остаётся позади в прежнем порядке
+        Assert.Equal("explorer|store|game|edge", Names(pins));
+    }
+
+    [Fact]
+    public void Program_known_by_two_names_is_moved_by_either()
+    {
+        var pins = new TaskbarPins(["{GUID}\\steam.exe\tSteam\ta.lnk\tC:\\steam.exe\tValve.Steam.Client", "edge\tEdge\tb.lnk"], null);
+        Assert.True(pins.Arrange(["edge", "Valve.Steam.Client"]));
+        Assert.Equal("edge", pins.Items[0].Id);
     }
 
     [Fact]

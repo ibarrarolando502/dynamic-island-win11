@@ -187,6 +187,7 @@ sealed class DockPopup(Painter painter, ContainerVisual layer, Vector2 window)
     {
         if (_card is not { } card) return;
         PointerLeft();
+        if (_card != card) return; // см. Close
         card.Close();
         _compositor.Fade(card.Visual, 0, 80);
         _gone.Add(card);
@@ -195,10 +196,11 @@ sealed class DockPopup(Painter painter, ContainerVisual layer, Vector2 window)
 
     public void Close(double now)
     {
-        if (_card is null) return;
+        if (_card is not { } card) return;
         PointerLeft();
-        _card.Close();
-        _gone.Add(_card);
+        if (_card != card) return; // то, что держали в руке, отпустило и само обновило панель, а она карточку уже закрыла
+        card.Close();
+        _gone.Add(card);
         _card = null;
         _goneAt = now + LeaveTime;
         _body!.Fade(0, 120);
@@ -247,8 +249,9 @@ sealed class DockPopup(Painter painter, ContainerVisual layer, Vector2 window)
 
     public bool PointerLeft()
     {
-        _pressed?.Release(null);
-        SetPressed(null);
+        var pressed = _pressed;
+        SetPressed(null); // раньше, чем отпустить: от этого карточка может перестроиться
+        pressed?.Release(null);
         (_isInside, _before) = (false, default);
         return SetHovered(null);
     }

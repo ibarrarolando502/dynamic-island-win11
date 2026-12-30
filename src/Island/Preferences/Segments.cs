@@ -10,7 +10,8 @@ namespace Island.Preferences;
 sealed class Segments : Control
 {
     public const float Height = 36;
-    const float ItemWidth = 124, Margin = 3;
+    /// <summary>Все вместе они стоят ровно над группами строк.</summary>
+    const float ItemWidth = 110, Margin = 3;
     public const float Radius = 11;
 
     readonly Painter _painter;

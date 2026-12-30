@@ -7,7 +7,7 @@ namespace Island.Services;
 
 internal sealed class SystemActions : ISystemActions
 {
-    public void OpenSettings() => Explorer.Run(Environment.ProcessPath!, Preferences.SettingsApp.Argument, null);
+    public void OpenSettings(bool ofTaskbar) => Explorer.Run(Environment.ProcessPath!, Preferences.SettingsApp.Argument + (ofTaskbar ? $" {Preferences.SettingsTab.Taskbar}" : ""), null);
 
     public void Search(string track) => Explorer.Run($"https://www.youtube.com/results?search_query={Uri.EscapeDataString(track)}", null, null);
 

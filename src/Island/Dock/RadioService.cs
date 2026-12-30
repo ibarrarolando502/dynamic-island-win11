@@ -32,7 +32,7 @@ sealed class RadioService : IRadioService, IDisposable
     {
         try
         {
-            var all = await Device.Radio.GetRadiosAsync();
+            var all = await AllAsync();
             return [.. all.Where(radio => radio.Kind is Device.RadioKind.WiFi or Device.RadioKind.Bluetooth).Select(radio => (radio.Kind == Device.RadioKind.WiFi ? RadioKind.Wifi : RadioKind.Bluetooth, radio)).DistinctBy(its => its.Item1).OrderBy(its => its.Item1)];
         }
         catch (Exception e)
@@ -41,6 +41,9 @@ sealed class RadioService : IRadioService, IDisposable
             return null;
         }
     }
+
+    /// <summary>Все передатчики компьютера, вместе с сотовым.</summary>
+    public static async Task<Device.Radio[]> AllAsync() => [.. (await Device.Radio.GetRadiosAsync()).Where(radio => radio.Kind is Device.RadioKind.WiFi or Device.RadioKind.Bluetooth or Device.RadioKind.MobileBroadband)];
 
     // Модуль могли вынуть, а службу Windows перезапустить. Отвечает он тогда ошибкой, но острову из-за неё падать незачем.
     void Listen(bool isOn)
@@ -56,7 +59,7 @@ sealed class RadioService : IRadioService, IDisposable
         }
     }
 
-    static bool IsOn(Device.Radio radio)
+    public static bool IsOn(Device.Radio radio)
     {
         try { return radio.State == Device.RadioState.On; }
         catch (Exception) { return false; }
@@ -83,7 +86,8 @@ sealed class RadioService : IRadioService, IDisposable
         Publish(); // если Windows отказала, переключатель вернётся на место
     }
 
-    static async Task<string> AskAsync(Device.Radio radio, bool isOn)
+    /// <returns>Что ответила Windows.</returns>
+    public static async Task<string> AskAsync(Device.Radio radio, bool isOn)
     {
         try
         {

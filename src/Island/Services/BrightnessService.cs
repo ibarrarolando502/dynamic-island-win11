@@ -12,7 +12,7 @@ using Windows.Win32.UI.WindowsAndMessaging;
 namespace Island.Services;
 
 /// <summary>
-/// Яркость основного экрана. Встроенный слушается схемы питания: туда её записывают и клавиши ноутбука, и сама Windows, и об этом приходит уведомление.
+/// Яркость одного экрана. Встроенный слушается схемы питания: туда её записывают и клавиши ноутбука, и сама Windows, и об этом приходит уведомление.
 /// С внешним монитором разговор идёт по его кабелю (DDC/CI): ответа ждут десятки миллисекунд, а иногда его и нет.
 /// Экран спрашивают в фоне и строго по одному, состояние меняется только в потоке интерфейса.
 /// </summary>
@@ -25,21 +25,28 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
         public static Screen BuiltIn(uint percent) => new(true, 0, 100, percent);
     }
 
-    // Уведомление может прийти и во время отписки, поэтому обработчик ищет службу здесь, а не по указателю.
-    static volatile BrightnessService? s_instance;
+    // Уведомление может прийти и во время отписки, поэтому обработчик ищет службу здесь по номеру, а не по указателю.
+    static volatile BrightnessService[] s_all = [];
+    static int s_lastNumber;
+    /// <summary>Мониторам говорят по одному: два разговора разом заняли бы и видеокарту, и кадры на обоих экранах.</summary>
+    static readonly Lock s_cable = new();
 
     readonly SynchronizationContext _ui = SynchronizationContext.Current!;
     readonly HPOWERNOTIFY _registration;
+    readonly int _number = ++s_lastNumber;
+    readonly nint _monitor;
 
     Screen? _screen;
     uint? _policy; // яркость из схемы питания; она есть и на компьютере без встроенного экрана, где ничего не значит
     readonly List<uint> _echoes = []; // свои значения, которые Windows ещё не повторила в уведомлениях
     bool _isBusy, _isUnsent, _isDisposed;
 
-    public BrightnessService()
+    /// <param name="monitor">Экран (HMONITOR); 0 — основной, какой бы им ни был.</param>
+    public BrightnessService(nint monitor = 0)
     {
-        s_instance = this;
-        _registration = Register();
+        _monitor = monitor;
+        s_all = [.. s_all, this];
+        _registration = Register(_number);
     }
 
     public float? Level => _screen?.Level;
@@ -84,7 +91,7 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
             var (isBuiltIn, _, _, value) = _screen!.Value;
             if (isBuiltIn) _echoes.Add(value);
             // Ноутбук могли подключить к монитору уже после Load: тогда значение досталось бы не тому экрану.
-            isAccepted = await Task.Run(() => IsPrimaryBuiltIn() == isBuiltIn
+            isAccepted = await Task.Run(() => IsBuiltIn() == isBuiltIn
                 && (isBuiltIn ? WritePolicy(value) : TalkToMonitor(monitor => PInvoke.SetMonitorBrightness(monitor, value) != 0)));
         }
         _isBusy = false;
@@ -107,13 +114,13 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
     public void Dispose()
     {
         _isDisposed = true;
-        if (s_instance == this) s_instance = null;
+        s_all = [.. s_all.Where(its => its != this)];
         if (!_registration.IsNull) PInvoke.PowerSettingUnregisterNotification(_registration);
     }
 
-    static unsafe HPOWERNOTIFY Register()
+    static unsafe HPOWERNOTIFY Register(int number)
     {
-        var parameters = new DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback = &OnPowerSetting };
+        var parameters = new DEVICE_NOTIFY_SUBSCRIBE_PARAMETERS { Callback = &OnPowerSetting, Context = (void*)number };
         var setting = PInvoke.GUID_DEVICE_POWER_POLICY_VIDEO_BRIGHTNESS;
         void* registration;
         var error = PInvoke.PowerSettingRegisterNotification(&setting, REGISTER_NOTIFICATION_FLAGS.DEVICE_NOTIFY_CALLBACK, (HANDLE)(nint)(&parameters), &registration);
@@ -124,11 +131,11 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
     static unsafe uint OnPowerSetting(void* context, uint type, void* data)
     {
-        if (type != PInvoke.PBT_POWERSETTINGCHANGE || data == null || s_instance is not { } self) return 0;
+        if (type != PInvoke.PBT_POWERSETTINGCHANGE || data == null || Array.Find(s_all, its => its._number == (int)context) is not { } self) return 0;
         var setting = (POWERBROADCAST_SETTING*)data;
         if (setting->DataLength < sizeof(uint)) return 0;
         uint percent = *(uint*)&setting->Data;
-        bool isBuiltIn = IsPrimaryBuiltIn();
+        bool isBuiltIn = self.IsBuiltIn();
         self._ui.Post(_ => self.PolicyChanged(percent, isBuiltIn), null);
         return 0;
     }
@@ -136,9 +143,9 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
     // ---- Фон: разговор с экраном ----
 
     /// <returns>null, если экран не отвечает. Значение встроенного хранится в <see cref="_policy"/>, здесь вместо него ноль.</returns>
-    static unsafe Screen? Ask()
+    unsafe Screen? Ask()
     {
-        if (IsPrimaryBuiltIn()) return Screen.BuiltIn(0);
+        if (IsBuiltIn()) return Screen.BuiltIn(0);
         Screen? screen = null;
         TalkToMonitor(monitor =>
         {
@@ -151,10 +158,11 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
     }
 
     /// <summary>Повторяет просьбу, пока монитор её не поймёт. Когда рабочий стол дублируется на несколько мониторов, говорит первый из ответивших.</summary>
-    static unsafe bool TalkToMonitor(Func<HANDLE, bool> request)
+    unsafe bool TalkToMonitor(Func<HANDLE, bool> request)
     {
         const int attempts = 3, pause = 50; // мс
-        var screen = PInvoke.MonitorFromPoint(default, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY);
+        using var turn = s_cable.EnterScope();
+        var screen = _monitor != 0 ? (HMONITOR)_monitor : PInvoke.MonitorFromPoint(default, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTOPRIMARY);
         uint count;
         if (!PInvoke.GetNumberOfPhysicalMonitorsFromHMONITOR(screen, &count)) return false;
         var monitors = stackalloc PHYSICAL_MONITOR[(int)count];
@@ -169,8 +177,16 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
         return isUnderstood;
     }
 
-    static unsafe bool IsPrimaryBuiltIn()
+    /// <summary>Встроенный ли это экран. Среди подключённых он узнаётся по своему углу: у основного это начало координат.</summary>
+    unsafe bool IsBuiltIn()
     {
+        var corner = new RECT();
+        if (_monitor != 0)
+        {
+            var info = new MONITORINFO { cbSize = (uint)sizeof(MONITORINFO) };
+            if (!PInvoke.GetMonitorInfo((HMONITOR)_monitor, ref info)) return false; // его уже отключили
+            corner = info.rcMonitor;
+        }
         const QUERY_DISPLAY_CONFIG_FLAGS active = QUERY_DISPLAY_CONFIG_FLAGS.QDC_ONLY_ACTIVE_PATHS;
         uint pathCount, modeCount;
         if (PInvoke.GetDisplayConfigBufferSizes(active, &pathCount, &modeCount) != WIN32_ERROR.ERROR_SUCCESS) return false;
@@ -181,8 +197,8 @@ internal sealed class BrightnessService : IBrightnessService, IDisposable
         for (int i = 0; i < pathCount; i++)
         {
             uint source = paths[i].sourceInfo.modeInfoIdx;
-            // Основной экран всегда стоит в начале координат. Встроенный помечен старшим битом (INTERNAL) или видом разъёма, а минус один — это неизвестный разъём.
-            if (source < modeCount && modes[source].sourceMode.position is { x: 0, y: 0 }
+            // Встроенный помечен старшим битом (INTERNAL) или видом разъёма, а минус один — это неизвестный разъём.
+            if (source < modeCount && modes[source].sourceMode.position is var place && (place.x, place.y) == (corner.left, corner.top)
                 && paths[i].targetInfo.outputTechnology is < DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_OTHER
                     or DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_LVDS
                     or DISPLAYCONFIG_VIDEO_OUTPUT_TECHNOLOGY.DISPLAYCONFIG_OUTPUT_TECHNOLOGY_DISPLAYPORT_EMBEDDED

@@ -38,7 +38,7 @@ static class AppHelper
     });
 
     /// <summary>Чьи это окна: по ответу на каждое, в том же порядке.</summary>
-    /// <returns>null на месте окна, которого уже нет; null вместо всего, если помощник не ответил.</returns>
+    /// <returns>null на месте окна, которого уже нет или на котором помощник споткнулся; null вместо всего, если он не ответил.</returns>
     public static Task<AppInfo?[]?> OwnersAsync(IReadOnlyList<nint> windows, int size)
     {
         nint[] asked = [.. windows]; // пока помощник работает, список у панели уже другой
@@ -58,8 +58,7 @@ static class AppHelper
                 {
                     helper.Kill();
                     Log.Write("панель", $"помощник не разобрался с окном: {Log.Code(e)}");
-                    if (++failures == MaxFailures) return null;
-                    all[next] = Guess(asked[next]); // остальным окнам отвечает уже следующий
+                    if (++failures == MaxFailures) return null; // об этом окне ответа нет, а остальным отвечает уже следующий
                 }
             }
             return all;
@@ -98,8 +97,16 @@ static class AppHelper
         }
     }
 
-    /// <summary>То, что об окне известно и без оболочки.</summary>
-    static AppInfo? Guess(nint window) => WindowOwner.PathOf((HWND)window) is { } path ? new(path, Path.GetFileNameWithoutExtension(path), path, null) : null;
+    /// <summary>То, что об окне известно и без оболочки. Имя и здесь одно на всю программу, а не на каждое её окно: иначе значков стало бы столько, сколько окон.</summary>
+    public static AppInfo Guess(nint window)
+    {
+        uint process = WindowOwner.ProcessOf((HWND)window);
+        string path = WindowOwner.PathOf(process) ?? "", id = path.Length > 0 ? path : WindowOwner.ImageOf(process) ?? $"process:{process}";
+        bool isExplorer = path.Equals(s_explorer, StringComparison.OrdinalIgnoreCase); // он закреплён почти у всех, и рядом с ним встал бы второй
+        return new(isExplorer ? AppCategories.Explorer : id, isExplorer ? L("Проводник", "File Explorer") : Path.GetFileNameWithoutExtension(id), path, null, path);
+    }
+
+    static readonly string s_explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
 
     /// <summary>Кавычек не бывает ни в путях, ни в именах программ, а косая черта в конце отменила бы закрывающую.</summary>
     static string Quote(string word) => $"\"{word.Replace("\"", "")}{(word.EndsWith('\\') ? "\\" : "")}\"";

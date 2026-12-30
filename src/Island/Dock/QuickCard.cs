@@ -8,51 +8,56 @@ using Island.Views;
 namespace Island.Dock;
 
 /// <summary>Что открывает карточка звука и сети: её страницы встают на её же место, см. <see cref="DockBar"/>.</summary>
-readonly record struct QuickPages(Action Wifi, Action Bluetooth, Action Sound, Action Setup);
+readonly record struct QuickPages(Action Wifi, Action Bluetooth, Action Sound, Action Catalog);
 
 /// <summary>
-/// Wi-Fi, Bluetooth, яркость и громкость на одной карточке: то, ради чего раньше открывали быстрые настройки Windows. Что на ней есть, выбирает сам человек, см. <see cref="QuickSetupCard"/>.
-/// Сверху то, что включают и выключают, ниже то, что крутят: ползунки нужны чаще, и до них от панели ближе.
+/// Wi-Fi, Bluetooth, яркость и громкость на одной карточке: то, ради чего раньше открывали быстрые настройки Windows. Что на ней есть и где стоит, решает сам человек.
+/// Сверху плитки, то, что включают и выключают, ниже то, что крутят: ползунки нужны чаще, и до них от панели ближе.
+/// Правят её прямо на месте: плитки носят мышью, крестик убирает, а убранное ждёт в каталоге, см. <see cref="QuickCatalogCard"/>. Записывается всё это сразу.
 /// </summary>
 sealed class QuickCard : QuickSheet
 {
     const float BrightnessStep = 0.05f, FootHeight = 34;
-    static readonly QuickItem[] s_tiles = [QuickItem.Wifi, QuickItem.Bluetooth, QuickItem.Quiet, QuickItem.Microphone];
 
     readonly DockHost _host;
-    readonly bool _isMain;
+    readonly IBrightnessService _screen;
     readonly Action<Action> _leave;
     readonly QuickPages _pages;
     /// <summary>Курсор уже подходил к кнопке Wi-Fi.</summary>
     public bool IsNearNetworks { get; private set; }
     LevelStrip? _brightness;
     Word? _battery;
+    bool _isEditing;
 
-    /// <param name="isMain">Это панель основного экрана: яркость меняется у него, и на другой она сбивала бы с толку.</param>
+    /// <param name="screen">Яркость экрана, на котором карточку открыли: ползунок меняет её, а не соседнюю.</param>
+    /// <param name="room">Выше этого карточке быть нельзя.</param>
     /// <param name="leave">Закрывает карточку и делает то, что просили: дальше человек смотрит уже на другое окно.</param>
-    public QuickCard(Painter painter, DockHost host, bool isMain, Action<Action> leave, QuickPages pages) : base(painter) => (_host, _isMain, _leave, _pages) = (host, isMain, leave, pages);
+    /// <param name="isEditing">Вернулись из каталога: правка ещё не кончилась.</param>
+    public QuickCard(Painter painter, DockHost host, IBrightnessService screen, float room, Action<Action> leave, QuickPages pages, bool isEditing = false) : base(painter) => (_host, _screen, Limit, _leave, _pages, _isEditing) = (host, screen, room, leave, pages, isEditing);
 
     IslandServices Island => _host.Island;
     DockServices Services => _host.Services;
 
     // ---- Из чего она состоит ----
 
-    /// <summary>Есть ли этому что сказать на этом компьютере.</summary>
-    public static bool IsPossible(DockHost host, QuickItem item) => item switch
+    /// <summary>Есть ли этому что сказать на этом компьютере и на этом экране.</summary>
+    public static bool IsPossible(DockHost host, IBrightnessService screen, QuickItem item) => item switch
     {
         QuickItem.Wifi => host.Services.Radios.Has(RadioKind.Wifi),
         QuickItem.Bluetooth => host.Services.Radios.Has(RadioKind.Bluetooth),
         QuickItem.Quiet => host.Services.Quiet.IsOn is not null,
         QuickItem.Microphone => host.Island.Microphone.IsAvailable,
-        QuickItem.Brightness => host.Island.Brightness.Level is not null,
+        QuickItem.Airplane or QuickItem.NightLight or QuickItem.Hotspot => host.Services.Switches[item] is not null,
+        QuickItem.Brightness => screen.Level is not null,
         QuickItem.Battery => host.Island.Power.Status is not null,
         _ => true,
     };
 
-    bool Has(QuickItem item) => _host.Choice[item] && IsPossible(_host, item) && (item != QuickItem.Brightness || _isMain);
+    bool Has(QuickItem item) => _host.Choice[item] && IsPossible(_host, _screen, item);
 
-    public bool ShowsVolume => Has(QuickItem.Volume);
-    public bool ShowsBrightness => Has(QuickItem.Brightness);
+    public bool ShowsVolume => !_isEditing && Has(QuickItem.Volume);
+    /// <summary>Видна ли на ней яркость основного экрана: её показывает и остров, а о соседнем он молчит.</summary>
+    public bool ShowsBrightness => !_isEditing && _screen == Island.Brightness && Has(QuickItem.Brightness);
 
     string BatteryText => Island.Power.Status is not { } power ? "" : power.IsPluggedIn ? L($"Заряжается, {power.Percent} %", $"Charging, {power.Percent}%") : L($"Заряд {power.Percent} %", $"Battery {power.Percent}%");
 
@@ -60,31 +65,59 @@ sealed class QuickCard : QuickSheet
     {
         QuickItem.Wifi => "Wi-Fi",
         QuickItem.Bluetooth => "Bluetooth",
+        QuickItem.Airplane => L("Режим полёта", "Airplane mode"),
         QuickItem.Quiet => L("Не беспокоить", "Do not disturb"),
+        QuickItem.NightLight => L("Ночной свет", "Night light"),
+        QuickItem.Hotspot => L("Хот-спот", "Mobile hotspot"),
         QuickItem.Microphone => L("Микрофон", "Microphone"),
+        QuickItem.Cast => L("Трансляция", "Cast"),
+        QuickItem.Project => L("Второй экран", "Project"),
+        QuickItem.Captions => L("Субтитры", "Live captions"),
+        QuickItem.Screenshot => L("Снимок экрана", "Screenshot"),
         QuickItem.Brightness => L("Яркость", "Brightness"),
         QuickItem.Volume => L("Громкость", "Volume"),
         _ => L("Заряд", "Battery"),
     };
 
+    /// <summary>Значок того, что включать не нужно; у остального он говорит ещё и о состоянии.</summary>
+    public static string IconOf(QuickItem item) => item switch
+    {
+        QuickItem.Wifi => Icons.Wireless(4),
+        QuickItem.Bluetooth => Icons.Bluetooth,
+        QuickItem.Airplane => Icons.Airplane,
+        QuickItem.Quiet => Icons.Quiet,
+        QuickItem.NightLight => Icons.NightLight,
+        QuickItem.Hotspot => Icons.Hotspot,
+        QuickItem.Microphone => Icons.Microphone,
+        QuickItem.Cast => Icons.Cast,
+        QuickItem.Project => Icons.Project,
+        QuickItem.Captions => Icons.Captions,
+        QuickItem.Screenshot => Icons.Cut,
+        QuickItem.Brightness => Icons.Brightness,
+        QuickItem.Volume => Icons.Volume(1, muted: false),
+        _ => Icons.Battery(100, isCharging: false),
+    };
+
     protected override double Compose(double now)
     {
-        double next = Never;
-        foreach (var pair in s_tiles.Where(Has).Chunk(2))
+        QuickItem[] tiles = [.. _host.Choice.Tiles.Where(Has)];
+        if (tiles.Length > 0)
         {
-            var strip = Put($"tiles {string.Join(' ', pair)}", () => new TilesStrip(Painter, [.. pair.Select(item => ((Action)(() => Turn(item)), LeadOf(item)))]));
-            for (int i = 0; i < pair.Length; i++)
-            {
-                strip[i].Set(Tell(pair[i]));
-                IsNearNetworks |= pair[i] == QuickItem.Wifi && strip[i].WasHovered;
-            }
+            var grid = Put("tiles", () => new TileGrid(Painter, DeedOf, _host.Move, item => _host.Choose(item, false), _host.Refresh, control => Register(control), Unregister));
+            HasMoved |= grid.Set(tiles, Tell, _isEditing, isHeld: IsPressed); // второй щелчок двойного по крестику не должен убрать соседнюю
+            IsNearNetworks |= grid[QuickItem.Wifi]?.WasHovered == true;
         }
+        return _isEditing ? ComposeEditing() : ComposeStrips(now);
+    }
 
+    double ComposeStrips(double now)
+    {
+        double next = Never;
         _brightness = null;
         if (Has(QuickItem.Brightness))
         {
-            _brightness = Put("brightness", () => new LevelStrip(Painter, Island.Brightness.SetLevel, press: null));
-            next = Math.Min(next, _brightness.Set(Icons.Brightness, Island.Brightness.Level ?? 0, false, now));
+            _brightness = Put("brightness", () => new LevelStrip(Painter, _screen.SetLevel, press: null));
+            next = Math.Min(next, _brightness.Set(Icons.Brightness, _screen.Level ?? 0, false, now));
         }
         if (Has(QuickItem.Volume))
         {
@@ -92,15 +125,41 @@ sealed class QuickCard : QuickSheet
             next = Math.Min(next, strip.Set(Icons.Volume(strip.IsHeld ? strip.Shown : volume.Level, volume.IsMuted), volume.Level, volume.IsMuted, now));
         }
 
-        var foot = PutWords("foot", FootHeight, (L("Настроить", "Customize"), _pages.Setup));
+        var foot = PutWords("foot", FootHeight, (L("Настроить", "Customize"), () => Edit(true)));
         if (Has(QuickItem.Battery)) _battery ??= foot.AddLeft(() => _leave(() => Services.Actions.OpenWindowsSettings("powersleep")));
         _battery?.Set(Has(QuickItem.Battery) ? BatteryText : "", Glass.Quiet);
         return next;
     }
 
-    Action? LeadOf(QuickItem item) => item switch { QuickItem.Wifi => _pages.Wifi, QuickItem.Bluetooth => _pages.Bluetooth, _ => null };
+    // ---- Правка ----
+
+    /// <summary>Полосы, пока карточку правят, просто названы: крутить их сейчас незачем, а убрать можно, как и плитку.</summary>
+    double ComposeEditing()
+    {
+        _brightness = null;
+        foreach (var item in (ReadOnlySpan<QuickItem>)[QuickItem.Brightness, QuickItem.Volume, QuickItem.Battery])
+            if (Has(item)) PutRow($"{item}", () => _host.Choose(item, false)).Set(new(IconOf(item), NameOf(item), IsLit: true, Mark: RowMark.Remove));
+
+        bool canAdd = QuickCatalogCard.Missing(_host, _screen).Any(), canReset = _host.Choice.IsChanged;
+        List<(string, Action)> words = [];
+        if (canAdd) words.Add((L("Добавить", "Add"), _pages.Catalog));
+        if (canReset) words.Add((L("Как было", "Reset"), _host.ResetChoice));
+        words.Add((L("Готово", "Done"), () => Edit(false)));
+        PutWords($"edit {canAdd} {canReset}", FootHeight, [.. words]);
+        return Never;
+    }
+
+    void Edit(bool isEditing)
+    {
+        _isEditing = isEditing;
+        _battery = null; // её слово лежит внизу, а низ теперь другой
+        if (isEditing) _host.PrepareCatalog();
+        _host.Refresh();
+    }
 
     // ---- Что на ней видно ----
+
+    TileDeed DeedOf(QuickItem item) => new(() => Turn(item), item switch { QuickItem.Wifi => _pages.Wifi, QuickItem.Bluetooth => _pages.Bluetooth, _ => null });
 
     TileLook Tell(QuickItem item)
     {
@@ -112,19 +171,28 @@ sealed class QuickCard : QuickSheet
             case QuickItem.Microphone:
                 bool isHeard = !Island.Microphone.IsMuted;
                 return new(isHeard ? Icons.Microphone : Icons.MicrophoneOff, NameOf(item), isHeard ? L("включён", "on") : L("выключен", "off"), isHeard);
+            case QuickItem.Airplane or QuickItem.NightLight or QuickItem.Hotspot:
+                var state = Services.Switches[item] ?? default;
+                return new(IconOf(item), NameOf(item), WordOf(state.IsOn, state.IsBusy), state.IsOn, state.IsBusy);
+            case QuickItem.Cast: return new(IconOf(item), NameOf(item), L("на телевизор", "to a TV"), false);
+            case QuickItem.Project: return new(IconOf(item), NameOf(item), L("выбрать режим", "duplicate, extend"), false);
+            case QuickItem.Captions: return new(IconOf(item), NameOf(item), L("к любому звуку", "for any sound"), false);
+            case QuickItem.Screenshot: return new(IconOf(item), NameOf(item), L("часть экрана", "select an area"), false);
         }
         bool isWifi = item == QuickItem.Wifi;
         var radio = Services.Radios.StatusOf(isWifi ? RadioKind.Wifi : RadioKind.Bluetooth);
-        string state = radio switch
-        {
-            { IsBusy: true, IsOn: true } => L("включается…", "turning on…"),
-            { IsBusy: true } => L("выключается…", "turning off…"),
-            { IsOn: false } => L("выключен", "off"),
-            _ => isWifi ? WifiText : BluetoothText,
-        };
+        string word = radio is { IsOn: true, IsBusy: false } ? isWifi ? WifiText : BluetoothText : WordOf(radio.IsOn, radio.IsBusy);
         var network = Services.Network.State;
-        return new(isWifi ? Icons.Wireless(network.Kind == NetworkKind.Wireless ? network.Bars : 4) : Icons.Bluetooth, NameOf(item), state, radio.IsOn, radio.IsBusy);
+        return new(isWifi ? Icons.Wireless(network.Kind == NetworkKind.Wireless ? network.Bars : 4) : Icons.Bluetooth, NameOf(item), word, radio.IsOn, radio.IsBusy);
     }
+
+    static string WordOf(bool isOn, bool isBusy) => (isOn, isBusy) switch
+    {
+        (true, true) => L("включается…", "turning on…"),
+        (false, true) => L("выключается…", "turning off…"),
+        (true, false) => L("включён", "on"),
+        _ => L("выключен", "off"),
+    };
 
     /// <summary>К чему подключён: именно это и хотят узнать, взглянув на кнопку.</summary>
     string WifiText => Services.Network.State is not { HasWifi: true } network ? L("не подключён", "not connected") : network.Wifi.Length > 0 ? network.Wifi : L("подключён", "connected");
@@ -142,46 +210,83 @@ sealed class QuickCard : QuickSheet
         {
             case QuickItem.Quiet: Services.Quiet.Set(Services.Quiet.IsOn != true); break;
             case QuickItem.Microphone: Island.Microphone.ToggleMute(); break;
-            default: Services.Radios.Toggle(item == QuickItem.Wifi ? RadioKind.Wifi : RadioKind.Bluetooth); break;
+            case QuickItem.Wifi or QuickItem.Bluetooth: Services.Radios.Toggle(item == QuickItem.Wifi ? RadioKind.Wifi : RadioKind.Bluetooth); break;
+            case QuickItem.Airplane or QuickItem.NightLight or QuickItem.Hotspot:
+                if (Services.Switches[item] is { IsBusy: false } state) Services.Switches.Set(item, !state.IsOn);
+                break;
+            default: _leave(() => Services.Actions.Open(item)); break; // дальше человек смотрит уже на окошко Windows
         }
     }
 
-    /// <summary>Колесо в строке яркости меняет её, а в любом другом месте карточки — громкость, как и над самой панелью.</summary>
+    /// <summary>Колесо в строке яркости меняет её, а в любом другом месте карточки — громкость, как и над самой панелью. Но если карточка на экран не поместилась, оно её листает.</summary>
     /// <returns>false, если громкость.</returns>
     public override bool Scroll(int steps, Vector2 point)
     {
-        if (_brightness is null || StripAt(point) != _brightness) return false;
-        Island.Brightness.SetLevel(Math.Clamp(MathF.Round(((Island.Brightness.Level ?? 0) - steps * BrightnessStep) * 20) / 20, 0, 1));
+        if (_isEditing || _brightness is null || StripAt(point) != _brightness) return Roll(steps) || _isEditing; // пока правят, ползунков не видно, и колесо крутят по ошибке
+        _screen.SetLevel(Math.Clamp(MathF.Round(((_screen.Level ?? 0) - steps * BrightnessStep) * 20) / 20, 0, 1));
         return true;
     }
 }
 
-/// <summary>Что на карточке оставить: белое с галочкой на ней есть, серого нет. Записывается это сразу.</summary>
-/// <param name="isMain">Это панель основного экрана.</param>
-/// <param name="back">Возвращает саму карточку.</param>
-sealed class QuickSetupCard(Painter painter, DockHost host, bool isMain, Action back) : QuickSheet(painter)
+/// <summary>Всё, чего на карточке сейчас нет. Щелчок добавляет, ещё один убирает снова; строки при этом стоят на месте, пока каталог открыт.</summary>
+sealed class QuickCatalogCard : QuickSheet
 {
+    readonly DockHost _host;
+    readonly IBrightnessService _screen;
+    readonly float _room;
+    readonly Action _back;
+    readonly Thumb _thumb;
+    readonly List<QuickItem> _items = []; // то, чего не было, когда его открыли
+    int _first, _rows;
+
+    /// <param name="screen">Яркость экрана, на котором каталог открыли.</param>
+    /// <param name="room">Выше этого карточке быть нельзя.</param>
+    /// <param name="back">Возвращает саму карточку.</param>
+    public QuickCatalogCard(Painter painter, DockHost host, IBrightnessService screen, float room, Action back) : base(painter)
+    {
+        (_host, _screen, _room, _back) = (host, screen, room, back);
+        Add((_thumb = new(painter)).Visual);
+    }
+
+    /// <summary>Чего на карточке нет, хотя могло бы быть.</summary>
+    public static IEnumerable<QuickItem> Missing(DockHost host, IBrightnessService screen) => Enum.GetValues<QuickItem>().Where(item => !host.Choice[item] && QuickCard.IsPossible(host, screen, item));
+
+    static string AboutOf(QuickItem item) => item switch
+    {
+        QuickItem.Airplane => L("Wi-Fi и Bluetooth разом", "Wi-Fi and Bluetooth at once"),
+        QuickItem.Quiet => L("уведомления молчат", "mutes notifications"),
+        QuickItem.NightLight => L("экран теплее", "warmer screen"),
+        QuickItem.Hotspot => L("раздать интернет", "share the internet"),
+        QuickItem.Microphone => L("выключить для всех", "mute it for every app"),
+        QuickItem.Cast => L("на телевизор без провода", "to a TV without a cable"),
+        QuickItem.Project => L("повторить, расширить", "duplicate, extend"),
+        QuickItem.Captions => L("к любому звуку", "for any sound"),
+        QuickItem.Screenshot => L("выделить область", "select an area"),
+        _ => "",
+    };
+
     protected override double Compose(double now)
     {
-        PutHead(L("Что показывать", "What to show"), back, host.ResetChoice).Set(host.Choice.IsChanged ? L("Как было", "Reset") : "");
-        foreach (var item in Enum.GetValues<QuickItem>().Where(item => QuickCard.IsPossible(host, item)))
+        PutHead(L("Добавить", "Add"), _back);
+        _items.AddRange(Missing(_host, _screen).Except(_items).ToArray());
+        _items.Sort();
+        _rows = Math.Min(_items.Count, Math.Max(2, (int)(RoomLeft(_room) / RowHeight)));
+        ScrollTo(_first);
+        float top = RoomTaken;
+        foreach (var item in _items.Skip(_first).Take(_rows))
         {
-            bool isShown = host.Choice[item];
-            // Яркость показывают только на основном экране, и на панели другого это нужно сказать.
-            string detail = isShown && item == QuickItem.Brightness && !isMain ? L("на основном экране", "on the main screen") : "";
-            PutRow($"{item}", () => host.Choose(item, !host.Choice[item])).Set(new(IconOf(item), QuickCard.NameOf(item), detail, isShown, isShown ? RowMark.Check : RowMark.None));
+            bool isShown = _host.Choice[item];
+            PutRow($"{item}", () => _host.Choose(item, !_host.Choice[item])).Set(new(QuickCard.IconOf(item), QuickCard.NameOf(item), AboutOf(item), isShown, isShown ? RowMark.Check : RowMark.Add));
         }
+        _thumb.Show(_items.Count > _rows ? top : null, RoomTaken - top, _first, _rows, _items.Count);
         return Never;
     }
 
-    string IconOf(QuickItem item) => item switch
+    public override bool Scroll(int steps, Vector2 point)
     {
-        QuickItem.Wifi => Icons.Wireless(4),
-        QuickItem.Bluetooth => Icons.Bluetooth,
-        QuickItem.Quiet => Icons.Quiet,
-        QuickItem.Microphone => Icons.Microphone,
-        QuickItem.Brightness => Icons.Brightness,
-        QuickItem.Volume => Icons.Volume(1, muted: false),
-        _ => Icons.Battery(host.Island.Power.Status?.Percent ?? 100, isCharging: false),
-    };
+        if (_items.Count > _rows && !IsPressed) ScrollTo(_first + steps);
+        return true;
+    }
+
+    void ScrollTo(int first) => _first = Math.Clamp(first, 0, Math.Max(0, _items.Count - _rows));
 }

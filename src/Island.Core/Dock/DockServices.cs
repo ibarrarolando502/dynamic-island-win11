@@ -19,9 +19,17 @@ public interface IDockApps
     void OpenNew(DockApp app);
     void Activate(nint window);
     void Close(nint window);
-    /// <summary>Закрепляет программу в самой Windows, как из меню «Пуск».</summary>
+    /// <summary>Завершает программу, даже если она зависла. С панели её окна пропадают сразу.</summary>
+    void End(DockApp app);
+    /// <summary>Переставляет программу. Порядок закреплённых помнится и после перезапуска, остальных — пока работает остров.</summary>
+    /// <param name="place">Каким по счёту слева ей теперь стоять.</param>
+    void Move(DockApp app, int place);
+    /// <summary>Закрепляет программу на своей панели или открепляет. Если она открыта, место за ней остаётся прежнее.</summary>
     /// <param name="file">Файл программы, если её запускают без параметров и он известен.</param>
     void Pin(DockApp app, bool isPinned, string file = "");
+    /// <summary>Меню «Пуск» прочитали заново: закреплённые могли обновиться, см. <see cref="TaskbarPins.Renew"/>.</summary>
+    /// <param name="before">Чем запускали всё, что было в нём в прошлый раз.</param>
+    void Renew(IReadOnlyCollection<Found> programs, IReadOnlySet<string> before);
     /// <summary>Что программа предлагает в своём списке переходов: «Новое окно InPrivate».</summary>
     Task<IReadOnlyList<AppTask>> TasksOf(DockApp app);
     void Run(AppTask task);
@@ -62,6 +70,23 @@ public interface IRadioService
     bool Has(RadioKind kind) => Items.Any(its => its.Kind == kind);
     RadioStatus StatusOf(RadioKind kind) => Items.FirstOrDefault(its => its.Kind == kind);
     void Toggle(RadioKind kind) => Set(kind, !StatusOf(kind).IsOn);
+}
+
+/// <param name="IsOn">Включено ли, а пока переключается — каким его просили сделать.</param>
+/// <param name="IsBusy">Попросили, а Windows ещё не ответила.</param>
+public readonly record struct SwitchState(bool IsOn, bool IsBusy);
+
+/// <summary>Переключатели быстрых настроек, у которых нет своей службы: режим полёта, ночной свет, хот-спот.</summary>
+public interface IQuickSwitches
+{
+    /// <returns>null — на этом компьютере такого нет или Windows о нём ещё не ответила.</returns>
+    SwitchState? this[QuickItem item] { get; }
+    event Action? Changed;
+
+    /// <summary>Узнаёт, есть ли они и включены ли. Вызывается, когда вот-вот откроют карточку: о переменах Windows сообщает не всегда.</summary>
+    /// <param name="items">Только те, что нужны: чужие библиотеки ради остальных грузить незачем.</param>
+    void Load(IEnumerable<QuickItem> items);
+    void Set(QuickItem item, bool isOn);
 }
 
 /// <summary>Строка микшера: программа, у которой есть звук, со всеми её вкладками и устройствами вместе.</summary>
@@ -144,8 +169,10 @@ public interface IStartService
 {
     /// <summary>Закреплённые, в своём порядке. Когда он меняется, это уже другой список.</summary>
     IReadOnlyList<Found> Pins { get; }
-    /// <summary>Все программы по буквам; пусто, пока их не прочитали.</summary>
-    IReadOnlyList<StartLetter> Programs { get; }
+    /// <summary>Все программы по папкам, а в них по буквам; пусто, пока их не прочитали. Когда что-то меняется, это уже другой список.</summary>
+    IReadOnlyList<StartGroup> Programs { get; }
+    /// <summary>Сами папки. Меняют их через <see cref="Sort"/>.</summary>
+    StartFolders Folders { get; }
     event Action? Changed;
 
     /// <summary>«Пуск» открыли. Поиск к этому времени уже открыт: программы читает его помощник, и картинки тоже его.</summary>
@@ -161,6 +188,9 @@ public interface IStartService
     void Unpin(Found item);
     /// <param name="place">Каким по счёту.</param>
     void Move(Found item, int place);
+    /// <summary>Меняет папки, запоминает это и раскладывает программы заново.</summary>
+    /// <param name="change">Отвечает, изменилось ли что-то.</param>
+    void Sort(Func<StartFolders, bool> change);
 
     StartUser User { get; }
     /// <summary>Картинка его учётной записи; null, если он её не выбирал или её ещё рисуют.</summary>
@@ -222,6 +252,12 @@ public interface IDockActions
     /// <summary>Список сетей самой Windows: ей, в отличие от остальных, разрешение на местоположение не нужно.</summary>
     void OpenNetworks();
     void NextLanguage();
+    /// <summary>Представление задач: все окна и рабочие столы разом.</summary>
+    void OpenTaskView();
+    /// <summary>Доска мини-приложений.</summary>
+    void OpenWidgets();
+    /// <summary>То, что плитка не включает, а открывает: трансляция, проецирование, субтитры, снимок экрана. Окошко появляется то же, что и от клавиш Windows.</summary>
+    void Open(QuickItem item);
     void ShowDesktop();
     void OpenTaskManager();
     /// <param name="page">Страница «Параметров», например «dateandtime».</param>

@@ -12,6 +12,15 @@ static unsafe partial class WindowOwner
     /// <summary>ProcessCommandLineInformation</summary>
     const int CommandLine = 60;
 
+    /// <summary>SystemProcessIdInformation</summary>
+    const int ImageName = 88;
+
+    [LibraryImport("ntdll.dll")]
+    private static partial int NtQuerySystemInformation(int subject, void* answer, uint size, uint* needed);
+    [LibraryImport("user32.dll")]
+    private static partial nint HungWindowFromGhostWindow(nint window);
+    [LibraryImport("user32.dll")]
+    private static partial nint GhostWindowFromHungWindow(nint window);
     [LibraryImport("ntdll.dll")]
     private static partial int NtQueryInformationProcess(nint process, int subject, void* answer, uint size, uint* needed);
     [LibraryImport("shell32.dll")]
@@ -90,6 +99,45 @@ static unsafe partial class WindowOwner
         PInvoke.CloseHandle(process);
         return isKnown ? new(path, 0, (int)size) : null;
     }
+
+    /// <summary>Файл процесса, о котором Windows не говорит ничего другого: защищённая программа, античит. Имя у него такое, каким его знает сама система: «\Device\HarddiskVolume3\…».</summary>
+    /// <returns>null, если процесса уже нет.</returns>
+    public static string? ImageOf(uint id)
+    {
+        const int length = 1024;
+        char* name = stackalloc char[length];
+        var question = new ImageQuestion { Process = (nint)id, Name = new() { Buffer = name, MaximumLength = length * sizeof(char) } };
+        return NtQuerySystemInformation(ImageName, &question, (uint)sizeof(ImageQuestion), null) >= 0 && question.Name.Length > 0 ? new(name, 0, question.Name.Length / sizeof(char)) : null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct ImageQuestion
+    {
+        public nint Process;
+        public UNICODE_STRING Name;
+    }
+
+    /// <summary>Когда процесс запустили; null, если его нет или Windows не говорит.</summary>
+    public static long? StartOf(uint id)
+    {
+        var process = PInvoke.OpenProcess(PROCESS_ACCESS_RIGHTS.PROCESS_QUERY_LIMITED_INFORMATION, false, id);
+        if (process.IsNull) return null;
+        System.Runtime.InteropServices.ComTypes.FILETIME start, end, kernel, user;
+        bool isKnown = PInvoke.GetProcessTimes(process, &start, &end, &kernel, &user);
+        PInvoke.CloseHandle(process);
+        return isKnown ? (long)start.dwHighDateTime << 32 | (uint)start.dwLowDateTime : null;
+    }
+
+    /// <summary>Программа зависла, и вместо её окна Windows показывает его бледный снимок. Панели нужно само окно: снимок принадлежит уже не ей.</summary>
+    public static HWND RealOf(HWND window)
+    {
+        const int length = 8;
+        char* name = stackalloc char[length];
+        return new ReadOnlySpan<char>(name, PInvoke.GetClassName(window, name, length)) is "Ghost" && HungWindowFromGhostWindow((nint)window.Value) is not 0 and var real ? (HWND)real : window;
+    }
+
+    /// <summary>Наоборот: то, что на экране вместо зависшего окна; у живого это оно само. Снимок Windows можно и свернуть, и вывести вперёд, а щелчок по его крестику предложит закрыть программу.</summary>
+    public static HWND ShownOf(HWND window) => PInvoke.IsHungAppWindow(window) && GhostWindowFromHungWindow((nint)window.Value) is not 0 and var ghost ? (HWND)ghost : window;
 
     /// <summary>То, как окно представилось Windows, см. <see cref="PropertyStore"/>.</summary>
     /// <returns>0, если спросить не вышло.</returns>

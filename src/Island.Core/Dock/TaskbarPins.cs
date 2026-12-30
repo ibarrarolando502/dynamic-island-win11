@@ -92,6 +92,48 @@ public sealed class TaskbarPins
         return true;
     }
 
+    /// <summary>Закреплённые встают так, как стоят на панели: их переставили мышью или закрепили ту, что уже стояла среди них.</summary>
+    /// <param name="shown">Имена всех программ на ней слева направо. Кого среди них нет, тот остаётся в конце.</param>
+    /// <returns>true, если порядок стал другим.</returns>
+    public bool Arrange(IReadOnlyList<string> shown)
+    {
+        TaskbarPin[] sorted = [.. _items.OrderBy(pin => shown.TakeWhile(id => !pin.IsCalled(id)).Count())]; // равные остаются в прежнем порядке
+        if (sorted.SequenceEqual(_items)) return false;
+        _items.Clear();
+        _items.AddRange(sorted);
+        return true;
+    }
+
+    /// <summary>Программы обновились, и запускают их теперь иначе, см. <see cref="Launches"/>: прежний значок ничего бы не открыл, а рядом встал бы второй. Место за ними остаётся.</summary>
+    /// <param name="programs">Всё, что есть в меню «Пуск» сейчас.</param>
+    /// <param name="before">Чем запускали всё, что было в нём в прошлый раз.</param>
+    /// <param name="isThere">На месте ли она под прежним именем: закрепить можно и ту, которой в «Пуске» нет вовсе.</param>
+    /// <returns>true, если это пора записать, см. <see cref="Renewed"/>.</returns>
+    public bool Renew(IReadOnlyCollection<Found> programs, IReadOnlySet<string> before, Predicate<TaskbarPin> isThere)
+    {
+        var known = Launches.Of(programs);
+        var renewed = new List<(string, string)>();
+        for (int i = 0; i < _items.Count; i++)
+        {
+            var pin = _items[i];
+            if (isThere(pin)) continue;
+            string launch = AppCategories.Start + pin.Id; // под этим именем её знает меню «Пуск»
+            if (known.Contains(launch) || Launches.Heir(launch, programs.Where(its => IndexOf(AppCategories.NameOf(its.Launch)) < 0), before) is not { } heir) continue;
+            _items[i] = pin with
+            {
+                Id = AppCategories.NameOf(heir.Launch),
+                Launch = pin.File.Length == 0 && pin.Launch.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ? pin.Launch : heir.Launch, // у ярлыка с параметрами они свои, а обычный мог остаться от прежней версии
+                File = pin.File.Length > 0 && Launches.AreAlike(heir.Path, pin.File) ? heir.Path : pin.File,
+            };
+            renewed.Add((pin.Shown, _items[i].Shown));
+        }
+        Renewed = renewed;
+        return renewed.Count > 0;
+    }
+
+    /// <summary>Кого узнали под новым именем в последний раз: под каким каждая стояла на панели и под каким стоит теперь.</summary>
+    public IReadOnlyList<(string Before, string Now)> Renewed { get; private set; } = [];
+
     public bool Remove(string id)
     {
         int at = IndexOf(id);
@@ -103,13 +145,45 @@ public sealed class TaskbarPins
     /// <returns>true, если с прошлого раза он изменился: тогда всё это пора записать.</returns>
     public bool Meet(IReadOnlyList<TaskbarPin> windows)
     {
+        bool isChanged = Trace(windows);
         var (added, removed) = PinnedDiff.Between(Seen, [.. windows.Select(pin => pin.Id)]);
-        bool isChanged = added.Length > 0 || removed.Length > 0;
+        isChanged |= added.Length > 0 || removed.Length > 0;
         foreach (string id in removed)
             if (IndexOf(id) is >= 0 and var at && !windows.Any(_items[at].IsSame)) _items.RemoveAt(at); // иначе её не открепили, а только назвали иначе
         foreach (string id in added) Add(windows.First(pin => pin.Id == id));
         foreach (var pin in windows) isChanged |= _items.Exists(its => its.IsSame(pin)) && Add(pin); // закреплённую здесь по окну Windows может знать под другим именем: по нему её потом и открепят
         if (isChanged) Seen = [.. windows.Select(pin => pin.Id)];
         return isChanged;
+    }
+
+    /// <summary>В Windows закреплённая программа обновилась и зовётся теперь иначе. Её не открепили и не закрепили заново: здесь она остаётся там же, а если здесь её открепили, то откреплена и дальше.</summary>
+    /// <returns>true, если такие нашлись, см. <see cref="Renewed"/>.</returns>
+    bool Trace(IReadOnlyList<TaskbarPin> windows)
+    {
+        var renewed = new List<(string, string)>();
+        Renewed = renewed;
+        if (Seen is null || windows.Count == 0) return false;
+        string[] gone = [.. Seen.Where(id => !windows.Any(pin => pin.Id.Equals(id, StringComparison.OrdinalIgnoreCase)))];
+        TaskbarPin[] fresh = [.. windows.Where(pin => !Seen.Contains(pin.Id, StringComparer.OrdinalIgnoreCase))];
+        bool isFound = false;
+        foreach (string id in gone)
+        {
+            if (fresh.Where(pin => Launches.AreAlike(pin.Id, id)).ToArray() is not [var now] || gone.Count(other => Launches.AreAlike(other, id)) > 1) continue; // которая из них чья, не угадать
+            Seen = [.. Seen.Select(its => its == id ? now.Id : its)];
+            isFound = true;
+            if (IndexOf(id) is not (>= 0 and var at)) continue;
+            string shown = _items[at].Shown;
+            int other = IndexOf(now.Id);
+            if (other >= 0 && other != at) // новую здесь успели закрепить и отдельно: прежняя уже ничего не откроет
+            {
+                renewed.Add((shown, _items[other].Shown));
+                _items[at] = _items[other];
+                _items.RemoveAt(other);
+                continue;
+            }
+            _items[at] = _items[at] with { Id = now.Id, Launch = now.Launch, File = now.File };
+            renewed.Add((shown, _items[at].Shown));
+        }
+        return isFound;
     }
 }

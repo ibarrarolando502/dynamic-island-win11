@@ -14,7 +14,7 @@ using Windows.Win32.Graphics.Gdi;
 namespace Island.Dock;
 
 /// <summary>Панель одного экрана: окно, картинка и всё, чем она отвечает мыши.</summary>
-sealed class DockBar : IDisposable
+sealed class DockBar : IDockCarrier, IDisposable
 {
     const double Never = double.PositiveInfinity;
     /// <summary>Столько курсор стоит над значком, прежде чем над ним появится название или список окон. Если карточка уже открыта, к соседнему значку она переезжает сразу.</summary>
@@ -29,6 +29,10 @@ sealed class DockBar : IDisposable
     const float EdgeReach = 40, EdgeHeight = 2;
     /// <summary>А если под этим экраном стоит другой, курсор у края не остановится, и полоса, которая его ждёт, должна быть выше.</summary>
     const float LooseEdgeHeight = 8;
+    /// <summary>О яркости внешний монитор спрашивают по его кабелю, и кадры на это время могут замереть. Поэтому первый раз — вскоре после появления панели, а дальше не чаще раза в минуту и когда карточка уже открылась.</summary>
+    const double BrightnessFreshTime = 60, FirstBrightnessDelay = 3, BrightnessDelay = 0.4;
+    /// <summary>Монитор, который только что проснулся, мог и промолчать: его переспрашивают раньше.</summary>
+    const double SilenceTime = 15;
 
     readonly DockHost _host;
     readonly DockWindow _window;
@@ -53,6 +57,8 @@ sealed class DockBar : IDisposable
     bool _isInCard, _isInBar; // где нажали кнопку мыши: отпускание относится туда же
     MouseButton _button; // какую: под пальцем сжимается только нажатое левой
     double _openAt = Never, _closeAt = Never, _answerAt = Never, _waitUntil;
+    readonly IBrightnessService _brightness; // того экрана, на котором стоит панель
+    double _askBrightnessAt = Clock.Now + FirstBrightnessDelay, _brightnessAskedAt = double.NegativeInfinity;
 
     public DockBar(DockHost host, nint monitor)
     {
@@ -107,6 +113,9 @@ sealed class DockBar : IDisposable
         _edge = PInvoke.MonitorFromPoint(new(_window.Screen.Left + _window.Screen.Width / 2, _window.Screen.Bottom), MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONULL).IsNull ? EdgeHeight : LooseEdgeHeight;
         _watcher.Watch(monitor, _window.ToScreen(new RectangleF(foot.X - 200, foot.Y - DockLayout.Gap - DockLayout.Height, 400, DockLayout.Height)));
         SetTransparent(host.IsTransparent);
+        _brightness = IsMain ? host.Island.Brightness : host.Services.BrightnessOf(monitor); // об основном остров знает и сам: его яркость меняют и клавишами
+        _brightness.Changed += host.Refresh;
+        _brightness.Loaded += host.Refresh;
     }
 
     public DockHost Host => _host;
@@ -136,6 +145,11 @@ sealed class DockBar : IDisposable
         _model.SetHidden(_watcher.IsFullscreen && Games.IsGame(_watcher.Fullscreen));
         _model.SetCovered(isCovered, now, _watcher.IsFullscreen);
         if (now >= _openAt) OpenHovered(now);
+        if (now >= _askBrightnessAt)
+        {
+            (_askBrightnessAt, _brightnessAskedAt) = (Never, now);
+            _brightness.Load();
+        }
         if (now >= _answerAt)
         {
             _answerAt = Never;
@@ -177,7 +191,7 @@ sealed class DockBar : IDisposable
         LookUnder();
         _window.Show(mode != DockMode.Hidden);
         SetHitShape(mode, isCovered);
-        return Math.Min(next, Math.Min(_model.NextChange, Math.Min(Math.Min(_answerAt, _retryAt), Math.Min(_openAt, _closeAt))));
+        return Math.Min(next, Math.Min(_model.NextChange, Math.Min(Math.Min(Math.Min(_answerAt, _retryAt), _askBrightnessAt), Math.Min(_openAt, _closeAt))));
     }
 
     /// <summary>Над окнами стекло карточки темнее, чем над обоями, как и у самой панели. Лежит она выше неё, и под ней бывает другое.</summary>
@@ -336,7 +350,7 @@ sealed class DockBar : IDisposable
             _openAt = Never;
             if (button == MouseButton.Left && control is not null)
             {
-                bool isSecond = ShowsTray && control == _view.More || _popup.Card is SearchCard { IsStart: var isStart } && control == (isStart ? _view.Start : _view.Search) || IsQuickOpen && _view.IsQuick(control) || _isMenu && ShowsWindows && control == _view.RestButton && control == _owner; // щёлкнули ещё раз: карточка закрывается
+                bool isSecond = ShowsTray && control == _view.More || _popup.Card is SearchCard { IsStart: var isStart } && (isStart ? _view.IsStart(control) : _view.IsSearch(control)) || IsQuickOpen && _view.IsQuick(control) || _isMenu && ShowsWindows && control == _view.RestButton && control == _owner; // щёлкнули ещё раз: карточка закрывается
                 if (!DockWindow.IsTyping || !_view.IsLanguage(control)) Close(now); // раскладку меняют как раз ради пароля, который набирают
                 _quiet = control;
                 control.Release(isSecond ? null : _view.ToLocal(control, ToBar(point)));
@@ -376,6 +390,29 @@ sealed class DockBar : IDisposable
         if (_pointer is not { } point) return;
         if (IsOverCard(point) && _popup.Scroll(point, steps)) _host.Refresh();
         else if ((IsQuickOpen && IsOverCard(point) || _view.Find(ToBar(point)) is { } control && _view.IsOnSide(control))) _host.ChangeVolume(-steps);
+    }
+
+    // ---- Перенос значков ----
+
+    float IDockCarrier.Edge => Left;
+
+    /// <summary>Значок понесли: подсказка или список над ним только мешали бы.</summary>
+    void IDockCarrier.Lift(DockIcon icon)
+    {
+        Close(Clock.Now);
+        _view.Lift(icon);
+        _host.Refresh();
+    }
+
+    void IDockCarrier.Carry(DockIcon icon, float left)
+    {
+        if (_view.Carry(icon, left)) _host.Refresh();
+    }
+
+    void IDockCarrier.Drop(DockIcon icon, bool isKept)
+    {
+        if (_view.Drop(icon) is >= 0 and var place && isKept) _host.Services.Apps.Move(icon.App!, place);
+        _host.Refresh(); // и тот, который остался на своём месте, должен на него лечь
     }
 
     // ---- Карточки ----
@@ -493,7 +530,15 @@ sealed class DockBar : IDisposable
         Pin();
     }
 
-    QuickCard CreateQuick() => new(_painter, _host, IsMain, Do, new(Wifi: () => ShowInstead(new WifiCard(_painter, _host, Room, Back, Do, Keyboard)), Bluetooth: ShowBluetooth, Sound: () => ShowInstead(CreateSound()), Setup: () => ShowInstead(new QuickSetupCard(_painter, _host, IsMain, Back))));
+    /// <param name="isEditing">Её правят: из каталога возвращаются к правке.</param>
+    QuickCard CreateQuick(bool isEditing = false)
+    {
+        // Прежний ответ монитора на карточке уже есть, а если он давний, его уточнят. Приходят к ней и со страницы звука, минуя щелчок по значку.
+        if (Clock.Now - _brightnessAskedAt > (_brightness.Level is null ? SilenceTime : BrightnessFreshTime)) _askBrightnessAt = Math.Min(_askBrightnessAt, Clock.Now + BrightnessDelay);
+        return new(_painter, _host, _brightness, _popup.Room, Do, new(Wifi: () => ShowInstead(new WifiCard(_painter, _host, Room, Back, Do, Keyboard)), Bluetooth: ShowBluetooth, Sound: () => ShowInstead(CreateSound()), Catalog: ShowCatalog), isEditing);
+    }
+
+    void ShowCatalog() => ShowInstead(new QuickCatalogCard(_painter, _host, _brightness, _popup.Room, () => ShowInstead(CreateQuick(isEditing: true))));
     SoundCard CreateSound() => new(_painter, _host, Room, Back);
     void ShowBluetooth() => ShowInstead(new BluetoothCard(_painter, _host, Room, Back, add: () => ShowInstead(new NewGadgetCard(_painter, _host, Room, ShowBluetooth, Keyboard))));
     void Back() => ShowInstead(CreateQuick());
@@ -592,8 +637,9 @@ sealed class DockBar : IDisposable
         var apps = _host.Services.Apps;
         List<CardRow> words = [new(app.IsRunning ? L("Новое окно", "New window") : L("Открыть", "Open"), () => Do(() => apps.OpenNew(app))), new(app.IsPinned ? L("Открепить", "Unpin") : L("Закрепить", "Pin"), () => Do(() => apps.Pin(app, !app.IsPinned)))];
         if (app.IsRunning) words.Add(new(app.Windows.Count > 1 ? L("Закрыть все", "Close all") : L("Закрыть", "Close"), () => Do(() => { foreach (var window in app.Windows) apps.Close(window.Handle); })));
-        IReadOnlyList<CardRow> rows = app.IsRunning ? RowsOf(app) : [new(app.Info.Name, () => Do(() => apps.Open(app)))];
-        Show(new RowsCard(_painter, [.. rows, .. tasks.Select(task => new CardRow(task.Title, () => Do(() => apps.Run(task)), IsQuiet: true))], words) { Windows = [.. WindowsOf(app).Select(window => window.Handle)] }, icon, isMenu: true, now);
+        CardRow[] rows = [.. app.IsRunning ? RowsOf(app) : [new(app.Info.Name, () => Do(() => apps.Open(app)))], .. tasks.Select(task => new CardRow(task.Title, () => Do(() => apps.Run(task)), IsQuiet: true))];
+        if (app.IsRunning) rows = [.. rows.Take(RowsCard.MaxRows - 1), new(L("Завершить задачу", "End task"), () => Do(() => apps.End(app)), IsQuiet: true)]; // сколько бы ни было окон, место ей есть: зависшее иначе не закрыть
+        Show(new RowsCard(_painter, rows, words) { Windows = [.. WindowsOf(app).Select(window => window.Handle)] }, icon, isMenu: true, now);
         if (tasks.Count > 0) return;
         var card = _popup.Card;
         var found = await apps.TasksOf(app);
@@ -605,6 +651,9 @@ sealed class DockBar : IDisposable
     public void Dispose()
     {
         Close(Clock.Now); // карточка может держать помощника или искать устройства, а клавиатуру пора вернуть
+        _brightness.Changed -= _host.Refresh;
+        _brightness.Loaded -= _host.Refresh;
+        if (_brightness != _host.Island.Brightness) (_brightness as IDisposable)?.Dispose();
         _watcher.Dispose();
         _window.Close();
         _target.Dispose();

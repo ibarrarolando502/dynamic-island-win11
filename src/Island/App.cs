@@ -217,7 +217,7 @@ sealed class App : IDisposable
 
         _keys = new(_window.InputHwnd);
         _tray = new(loop, CreateMenu);
-        _tray.Clicked += services.Actions.OpenSettings;
+        _tray.Clicked += () => services.Actions.OpenSettings();
         _tray.Signaled += OnSignal;
         _strip = new(_window.Hwnd);
         _tray.ExplorerRestarted += () =>
@@ -675,7 +675,7 @@ sealed class App : IDisposable
         _model.OpensOnHover = _settings.OpensOnHover;
         _showsNotifications = _settings.ShowNotifications;
         SetDock(_isDemo ? Environment.GetCommandLineArgs().Contains("--dock") : _settings.OwnTaskbar);
-        _dock?.ReadKeys();
+        _dock?.ReadSettings();
         TakeKeys();
         _services.Calendar.Reload();
         _services.Holidays.Reload();
@@ -693,7 +693,7 @@ sealed class App : IDisposable
         Log.Write("панель", $"своя: {isOn}");
         if (isOn)
         {
-            _dock = new(_loop, _painter, _services, _isDemo ? DockDemo.Create(_loop) : DockServices.CreateForSystem(_loop), Run) { OpenSettings = _services.Actions.OpenSettings, TurnOff = () => TurnDock(false), Worked = () => _cleanup.Due = Math.Min(_cleanup.Due, Clock.Now + CalmDelay) };
+            _dock = new(_loop, _painter, _services, _isDemo ? DockDemo.Create(_loop) : DockServices.CreateForSystem(_loop), Run) { OpenSettings = () => _services.Actions.OpenSettings(ofTaskbar: true), TurnOff = () => TurnDock(false), Worked = () => _cleanup.Due = Math.Min(_cleanup.Due, Clock.Now + CalmDelay) };
             if (_taskbar is not null) _taskbar.IsHiding = true;
             return;
         }
@@ -1473,7 +1473,7 @@ sealed class App : IDisposable
     /// <summary>Меню значка в трее. У самого острова меню нет.</summary>
     IEnumerable<MenuItem> CreateMenu() =>
     [
-        new(L("Настройки", "Settings"), _services.Actions.OpenSettings),
+        new(L("Настройки", "Settings"), () => _services.Actions.OpenSettings()),
         new(L("Подсказки", "Tips"), () => Open(CardKind.Tips, Clock.Now)),
         new(_dock is null ? L("Своя панель задач (BETA)", "Island taskbar (BETA)") : L("Вернуть панель Windows", "Bring back the Windows taskbar"), () => TurnDock(_dock is null)),
         new(_isHiddenByUser ? L("Показать остров", "Show the island") : L("Спрятать остров", "Hide the island"), () => SetHiddenByUser(!_isHiddenByUser)),

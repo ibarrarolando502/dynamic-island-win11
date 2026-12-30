@@ -46,7 +46,7 @@ sealed record SearchEntry(Found Item, string Hidden = "", string File = "", stri
 /// </summary>
 static unsafe class SearchPrograms
 {
-    public const string Start = @"shell:AppsFolder\";
+    public const string Start = AppCategories.Start;
     /// <summary>Программу ищут чаще, чем одноимённый файл, даже если тот меняли сегодня.</summary>
     const int Weight = 80;
     static readonly Guid s_appsFolder = new("1e87508d-89c2-42f0-8a7e-645a0f50ca58"), s_item = new("7e9fb0d3-919f-4307-ab2e-9b1860310c93"); // FOLDERID_AppsFolder, IShellItem2
@@ -75,13 +75,14 @@ static unsafe class SearchPrograms
                 .. keys.SelectMany(key => SearchWords.Split(SearchWords.Programs.GetValueOrDefault(key))).Distinct(), known, PackageName(its.Family),
                 .. aliases.Where(alias => alias.Id.Equals(its.Id, StringComparison.OrdinalIgnoreCase)).Select(alias => alias.Name),
             ];
-            var item = new Found(FoundKind.App, its.Name, Start + its.Id, Path.IsPathFullyQualified(its.Target) ? its.Target : "", CanElevate: its.Host != sandboxed && (isStore || isRunnable));
+            string path = Path.IsPathFullyQualified(its.Target) ? its.Target : "";
+            var item = new Found(FoundKind.App, its.Name, Start + its.Id, path, CanElevate: its.Host != sandboxed && (isStore || isRunnable), Category: AppCategories.Of(Start + its.Id, path));
             return new SearchEntry(item, its.Keywords, isOwn && !SearchWords.Common.Contains(file) ? file : "", [.. names.Where(name => name.Length > 0)], SearchWords.Rare.Contains(file) || its.Name.EndsWith("(x86)", StringComparison.Ordinal) ? 0 : Weight);
         })];
         foreach (var (file, name, other, words) in SearchWords.Tools)
         {
             string path = Path.Combine(Environment.SystemDirectory, file);
-            if (File.Exists(path) && !found.Exists(its => its.Item.Path.Equals(path, StringComparison.OrdinalIgnoreCase))) found.Add(new(new(FoundKind.App, L(name, other), path, path, CanElevate: true), File: Path.GetFileNameWithoutExtension(file), Names: SearchWords.Split(words), Weight: Weight));
+            if (File.Exists(path) && !found.Exists(its => its.Item.Path.Equals(path, StringComparison.OrdinalIgnoreCase))) found.Add(new(new(FoundKind.App, L(name, other), path, path, CanElevate: true, Category: AppCategory.System), File: Path.GetFileNameWithoutExtension(file), Names: SearchWords.Split(words), Weight: Weight));
         }
         return found;
     }
@@ -140,7 +141,7 @@ static unsafe class SearchPrograms
         if (its.Length < 3 || its.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
         foreach (string folder in (ReadOnlySpan<string>)[Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.Windows)])
             foreach (string end in (ReadOnlySpan<string>)["", ".msc", ".cpl", ".exe"]) // «services» — это окно служб, а не их процесс
-                if (Path.Combine(folder, its + end) is var file && Path.GetExtension(file).ToLowerInvariant() is ".exe" or ".msc" or ".cpl" && File.Exists(file) && (end != ".exe" || !IsConsole(file))) return new(FoundKind.App, Path.GetFileName(file), file, file, CanElevate: true);
+                if (Path.Combine(folder, its + end) is var file && Path.GetExtension(file).ToLowerInvariant() is ".exe" or ".msc" or ".cpl" && File.Exists(file) && (end != ".exe" || !IsConsole(file))) return new(FoundKind.App, Path.GetFileName(file), file, file, CanElevate: true, Category: AppCategory.System);
         return null;
     }
 

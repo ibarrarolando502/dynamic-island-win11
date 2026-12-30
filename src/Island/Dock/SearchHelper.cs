@@ -83,7 +83,7 @@ static class SearchHelper
             var kind = (FoundKind)reader.ReadByte();
             string name = reader.ReadString(), launch = reader.ReadString(), path = reader.ReadString(), note = reader.ReadString(), glyph = reader.ReadString();
             long at = reader.ReadInt64(), size = reader.ReadInt64();
-            items[i] = (new(kind, name, launch, path, note, at == 0 ? null : new DateTime(at), size, reader.ReadBoolean(), glyph), reader.ReadInt32());
+            items[i] = (new(kind, name, launch, path, note, at == 0 ? null : new DateTime(at), size, reader.ReadBoolean(), glyph, (AppCategory)reader.ReadByte()), reader.ReadInt32());
         }
         return new FoundAnswer(number, isLast, items);
     }
@@ -113,6 +113,7 @@ static class SearchHelper
             writer.Write(item.At?.Ticks ?? 0);
             writer.Write(item.Size);
             writer.Write(item.CanElevate);
+            writer.Write((byte)item.Category);
             writer.Write(score);
         }
         writer.Flush();

@@ -1,5 +1,6 @@
 using System.Security;
 using Island.Core;
+using Island.Core.Dock;
 using Island.Core.Keys;
 using Microsoft.Win32;
 
@@ -152,7 +153,21 @@ internal sealed class AppSettings
         set => Write(Key, nameof(SoundKinds), value.Length > 0 ? value : null);
     }
 
-    /// <summary>Строки карточки звука и сети, которые человек спрятал или попросил показать, см. <see cref="Core.Dock.QuickChoice"/>.</summary>
+    /// <summary>Что на карточке звука и сети и в каком порядке, см. <see cref="Core.Dock.QuickChoice"/>.</summary>
+    public string[] QuickLayout
+    {
+        get => Read(Key, nameof(QuickLayout)) as string[] ?? [];
+        set => Write(Key, nameof(QuickLayout), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>Передатчики, которые выключил режим полёта; null — его нет.</summary>
+    public string[]? SilencedRadios
+    {
+        get => Read(Key, nameof(SilencedRadios)) as string[];
+        set => Write(Key, nameof(SilencedRadios), value);
+    }
+
+    /// <summary>То же для выпусков до 1.0.11 включительно: порядка и новых плиток они не знают.</summary>
     public string[] QuickItems
     {
         get => Read(Key, nameof(QuickItems)) as string[] ?? [];
@@ -171,6 +186,13 @@ internal sealed class AppSettings
     {
         get => Read(Key, nameof(StartPins)) as string[] ?? [];
         set => Write(Key, nameof(StartPins), value.Length > 0 ? value : null);
+    }
+
+    /// <summary>Папки в «Пуске» и то, что в них положили, см. <see cref="Core.Dock.StartFolders"/>.</summary>
+    public string[] StartFolders
+    {
+        get => Read(Key, nameof(StartFolders)) as string[] ?? [];
+        set => Write(Key, nameof(StartFolders), value.Length > 0 ? value : null);
     }
 
     /// <summary>Что было закреплено в «Пуске» самой Windows, когда с ней сверялись; null — ещё не сверялись, см. <see cref="Core.Dock.PinnedDiff"/>.</summary>
@@ -200,6 +222,11 @@ internal sealed class AppSettings
         get => Read(Key, nameof(CatchesWin)) is not 0;
         set => Write(Key, nameof(CatchesWin), value ? null : 0);
     }
+
+    /// <summary>Видна ли эта кнопка на своей панели. Поиск был на ней с самого начала, а остальные ждут, пока их попросят.</summary>
+    public bool HasButton(DockButton button) => Read(Key, $"Button{button}") is int value ? value != 0 : IsUsual(button);
+    public void SetButton(DockButton button, bool isShown) => Write(Key, $"Button{button}", isShown == IsUsual(button) ? null : isShown ? 1 : 0);
+    static bool IsUsual(DockButton button) => button == DockButton.Search;
 
     /// <summary>Программы, которыми недавно пользовались, см. <see cref="Core.Dock.UsedPrograms"/>.</summary>
     public string[] RecentPrograms

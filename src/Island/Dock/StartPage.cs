@@ -12,14 +12,16 @@ using Windows.Win32.UI.Input.KeyboardAndMouse;
 namespace Island.Dock;
 
 /// <summary>
-/// «Пуск», пока в нём ничего не набрали: закреплённые программы сеткой, под ними все остальные по буквам, внизу тот, кто за компьютером, и выключатель. Меню у них, как и у самих программ, встаёт поверх, см. <see cref="CardMenu"/>. Строка сверху и то, что находится по набранному, — от поиска, см. <see cref="SearchCard"/>.
+/// «Пуск», пока в нём ничего не набрали: закреплённые программы сеткой, под ними все остальные по буквам, внизу тот, кто за компьютером, и выключатель. Список разложен по папкам, и виден он по одной: их имена стоят над ним. Две есть всегда, свои программы и средства самой Windows, а остальные заводит человек, см. <see cref="StartFolders"/>. Программу кладут на имя папки мышью или через её меню. Меню у них, как и у самих программ, встаёт поверх, см. <see cref="CardMenu"/>. Строка сверху и то, что находится по набранному, — от поиска, см. <see cref="SearchCard"/>.
 /// Программ бывает полтораста, поэтому ячейки рисуются, только когда до них долистают.
 /// </summary>
 sealed class StartPage
 {
     const float Top = 61, FootHeight = 60, Side = 26, End = SearchCard.Width - Side, IconMiddle = 42, TextLeft = 72;
     const int PinColumns = 6, Columns = 2;
-    const float PinsTop = 12, PinHeight = 86, RowHeight = 40, LetterGap = 8, Space = 12;
+    const float PinsTop = 12, PinHeight = 86, RowHeight = 40, LetterGap = 8, Space = 12, HollowHeight = 56;
+    /// <summary>Имена папок: высота строки, просвет между ними, самое длинное имя и поле, в котором его пишут.</summary>
+    const float TabsHeight = 36, TabGap = 24, TabRoom = 160, FieldWidth = 200, FieldHeight = 26;
     /// <summary>На столько колесо листает за один щелчок.</summary>
     const float Notch = 2 * RowHeight;
     /// <summary>Дальше этого нажатый значок не щёлкнули, а понесли.</summary>
@@ -30,13 +32,24 @@ sealed class StartPage
     const double ThumbTime = 0.9;
 
     /// <summary>О чём открыто меню. Others — выключить просят компьютер, с которого не вышел кто-то ещё.</summary>
-    enum Topic { None, User, Power, Program, Others }
+    enum Topic { None, User, Power, Program, Folder, Others }
+
+    /// <summary>Папку называют.</summary>
+    /// <param name="Id">Какую; null — новую.</param>
+    /// <param name="Item">Что в новую сразу положат.</param>
+    /// <param name="From">Где список стоял до этого.</param>
+    /// <param name="Before">Имя, с которого начали.</param>
+    sealed record Naming(string? Id, Found? Item, Spot From, string Before);
+
+    /// <param name="ListTop">Где при этом начинались программы.</param>
+    readonly record struct Spot(float Scroll, float ListTop);
 
     readonly Painter _painter;
     readonly DockHost _host;
     readonly Action<Found, FoundAction> _run;
     readonly Action<Action> _leave;
     readonly Action<Control> _register, _unregister;
+    readonly Func<bool> _takeKeyboard;
     readonly ContainerVisual _view, _content, _foot;
     readonly SpriteVisual _line, _footLine;
     readonly GlyphButton _power;
@@ -47,24 +60,45 @@ sealed class StartPage
     readonly IReadOnlyList<PowerAction> _powers;
     readonly float _height; // сколько места между строкой и низом
     IReadOnlyList<Found> _shownPins = [];
-    IReadOnlyList<StartLetter> _shownPrograms = [];
+    IReadOnlyList<StartGroup> _shownPrograms = [];
+    IReadOnlyList<StartLetter> _shownLetters = []; // из них — той папки, которую смотрят
+    string _folder = $"{AppCategory.User}"; // её номер: каждый раз «Пуск» начинает со своих программ
+    readonly List<Tab> _tabs = []; // имена папок над списком
+    readonly List<ContainerVisual> _tabLines = []; // строки, в которых они стоят: у края списка каждая тает сама
+    readonly Tab _add; // «Новая папка», а пока её называют — «Готово»
+    readonly ContainerVisual _hollow; // что сказать о пустой папке
+    readonly CardMenu.Area _aside; // всё, что мимо имени, которое пишут
+    readonly TextEditor _name = new();
+    TextField? _field;
+    Naming? _naming;
+    Vector2 _fieldAt; // от верха имён
+    string _tabsTold = ""; // для чего имена расставлены
+    float _tabsAt, _tabsTall, _listTop; // _tabsAt — где мышь ищет имена сейчас, на карточке
+    double _blinkAt = double.PositiveInfinity, _turnedAt = double.NegativeInfinity; // _turnedAt — когда имя начали или кончили писать
+    StartCell? _carried; // эту программу несут
+    (Spot List, Vector2 Point, int Place) _from; // где был список, курсор и она сама, когда её подняли
+    ContainerVisual? _ghost; // её значок у курсора
+    bool _isRaised; // он виден: её несут не по сетке, а к папкам
+    Tab? _aim; // куда она попадёт, если отпустить
     readonly List<(Found Item, Vector2 Place)> _places = []; // где стоят программы, сверху вниз
     float _allTop, _tall, _scroll;
+    float _tail; // докуда можно пролистать, даже если список короче: см. Go
     StartCell? _chosen; // выбран клавишами
     StartCell? _under; // под курсором
     StartCell? _target; // о нём меню
     PowerAction _asked; // о чём переспрашивают
     double _askedAt;
     Topic _topic;
-    bool _isShown = true, _isFirst = true, _isMoved, _isHushed; // _isMoved — под стоячим курсором теперь может быть другое
+    bool _isShown = true, _isFirst = true, _isMoved, _isHushed, _isGone; // _isGone — карточка закрыта; _isMoved — под стоячим курсором теперь может быть другое
 
     /// <param name="height">Высота карточки.</param>
     /// <param name="run">Делает с программой то, что просили.</param>
     /// <param name="leave">Закрывает карточку и делает остальное.</param>
+    /// <param name="takeKeyboard">Берёт клавиатуру карточке и отвечает, вышло ли: пока «Пуск» открыт, она у строки поиска, но её могли и забрать.</param>
     /// <param name="owner">Карточка, на которой всё это лежит.</param>
-    public StartPage(Painter painter, DockHost host, float height, Action<Found, FoundAction> run, Action<Action> leave, Action<Control> register, Action<Control> unregister, DockCard owner)
+    public StartPage(Painter painter, DockHost host, float height, Action<Found, FoundAction> run, Action<Action> leave, Action<Control> register, Action<Control> unregister, Func<bool> takeKeyboard, DockCard owner)
     {
-        (_painter, _host, _run, _leave, _register, _unregister) = (painter, host, run, leave, register, unregister);
+        (_painter, _host, _run, _leave, _register, _unregister, _takeKeyboard) = (painter, host, run, leave, register, unregister, takeKeyboard);
         var compositor = painter.Compositor;
         _height = height - Top - FootHeight;
         _powers = Service.Powers;
@@ -79,6 +113,20 @@ sealed class StartPage
         float hair = MathF.Max(1, MathF.Floor(painter.Scale)) / painter.Scale;
         var ink = compositor.CreateColorBrush(Palette.Line);
         _content.Children.InsertAtTop(_line = painter.CreateSprite(ink, default, new(End - Side, hair)));
+        _add = new(painter, this, null, "", End, line: 0, () =>
+        {
+            if (IsJustTurned) return;
+            if (_naming is null) Name(null, null, Here);
+            else EndNaming(isKept: true);
+        });
+        _register(_add);
+        LineOf(0).Children.InsertAtTop(_add.Visual);
+        _content.Children.InsertAtTop(_hollow = compositor.CreateContainerVisual());
+        _hollow.IsVisible = false;
+        _aside = new(painter, () =>
+        {
+            if (!IsJustTurned) EndNaming(IsTouched);
+        }) { Owner = owner };
         _foot.Children.InsertAtTop(_footLine = painter.CreateSprite(ink, new(Side, height - FootHeight), new(End - Side, hair)));
         float middle = FootMiddle = height - FootHeight / 2;
         _user = AddFoot(new WhoButton(painter, middle, () => Turn(Topic.User)));
@@ -91,9 +139,13 @@ sealed class StartPage
     /// <summary>Карточка закрывается.</summary>
     public void Leave()
     {
+        // Щёлкнули мимо карточки, а имя не дописано: как и в проводнике, остаётся то, что есть. Не отсюда: от новой папки панель обновится, а карточка сейчас как раз закрывается.
+        if (IsTouched && _naming is { } its) SynchronizationContext.Current!.Post(_ => Settle(its), null);
+        (_naming, _isGone) = (null, true);
         _menu.Leave();
         foreach (var cell in _pins.Values.Concat(_cells.Values)) cell.Freeze();
         foreach (var letter in _letters.Values) letter.Holder.StopAnimation("Opacity");
+        foreach (var line in _tabLines) line.StopAnimation("Opacity");
     }
 
     /// <summary>У краёв списка строка тает, а не обрывается: видно её ровно настолько, насколько она ещё не ушла за край.</summary>
@@ -129,6 +181,7 @@ sealed class StartPage
         if (isShown != _isShown)
         {
             _menu.Close();
+            _carried?.Release(null);
             Visual.IsVisible = _isShown = isShown;
             _user.Show(isShown);
             _power.Show(isShown && _powers.Count > 0);
@@ -137,17 +190,21 @@ sealed class StartPage
         if (isShown)
         {
             Refresh();
-            thumb.Show(_tall > _height ? Top : null, _height, (int)_scroll, (int)_height, (int)_tall, SearchCard.Width - 12);
+            float tall = MathF.Max(_tall, _scroll + _height);
+            thumb.Show(tall > _height ? Top : null, _height, (int)_scroll, (int)_height, (int)tall, SearchCard.Width - 12);
         }
         if (now >= RestAt || isNew) RestAt = double.PositiveInfinity;
         thumb.Hide(isShown && RestAt == double.PositiveInfinity, isAtOnce: isNew);
+        _blinkAt = _naming is null ? double.PositiveInfinity : _field!.Update(now, "", []);
         bool isMoved = _isMoved;
         _isMoved = false;
         return isMoved;
     }
 
     /// <summary>Когда полоска прокрутки погаснет: видна она, только пока листают. Что список длиннее, понятно и без неё, а глаз она притягивает.</summary>
-    public double RestAt { get; private set; } = double.PositiveInfinity;
+    double RestAt { get; set; } = double.PositiveInfinity;
+    /// <summary>Когда странице пора обновиться самой.</summary>
+    public double NextAt => Math.Min(RestAt, _blinkAt);
 
     void Refresh()
     {
@@ -159,15 +216,20 @@ sealed class StartPage
     }
 
     /// <summary>Расставляет всё заново. Закреплённые, которые остались, переезжают на глазах.</summary>
-    void Arrange()
+    /// <param name="isTurned">Открыли другую папку: её программы проявляются.</param>
+    void Arrange(bool isTurned = false)
     {
         bool isFirst = _shownPins.Count == 0 && _shownPrograms.Count == 0;
         string? chosen = _chosen is { IsTile: false } its ? its.Item.Launch : null; // эти строки сейчас нарисуют заново
         var asked = _target;
         _isMoved = true;
         float to = _scroll;
+        bool hadList = _places.Count > 0 || _hollow.IsVisible; // в пустой папке на его месте слова
         if (!ReferenceEquals(Service.Programs, _shownPrograms)) Clear();
         (_shownPins, _shownPrograms) = (Service.Pins, Service.Programs);
+        var group = _shownPrograms.FirstOrDefault(its => its.Folder.Id == _folder) ?? _shownPrograms.FirstOrDefault();
+        _shownLetters = group?.Letters ?? [];
+        if (group is not null) _folder = group.Folder.Id; // ту, что смотрели, могли удалить
 
         foreach (var (key, cell) in _pins.Where(its => !_shownPins.Any(pin => pin.Launch.Equals(its.Key, StringComparison.OrdinalIgnoreCase))).ToArray()) Drop(_pins, key, cell);
         for (int i = 0; i < _shownPins.Count; i++)
@@ -186,22 +248,37 @@ sealed class StartPage
         float top = _shownPins.Count > 0 ? PinsTop + (_shownPins.Count + PinColumns - 1) / PinColumns * PinHeight + Space : 0;
         _line.Offset = new(_painter.Align(new(Side, top)), 0);
         _line.IsVisible = _shownPins.Count > 0;
-        float shift = top + Space - _allTop;
-        if (_places.Count > 0 && shift != 0) // закреплённых стало на строку больше или меньше
+        var (wasTop, wasList) = (_allTop, _listTop);
+        _allTop = top + Space;
+        SetTabs();
+        float shift = (_listTop = _allTop + _tabsTall) - wasList;
+        bool areNamesWhole = _scroll == 0 || _scroll < wasTop - Space - Pixel; // над именами папок ещё что-то видно
+        if (hadList && shift != 0) // закреплённых или имён папок стало на строку больше или меньше
         {
             Clear();
-            if (_scroll > _allTop - Space) to += shift; // их не видно, и то, что видно, никуда не едет
+            if (!areNamesWhole) // закреплённых не видно, и то, что видно, никуда не едет: имена папок, а если нет и их, то программы
+            {
+                to = MathF.Max(to + (_scroll < wasList ? _allTop - wasTop : shift), _allTop - Space);
+                if (_tail > 0) _tail = to;
+            }
         }
-        _allTop = top + Space;
-        top = _allTop;
+        if (isTurned) _tail = to = to < _listTop ? to : _allTop - Space; // имена папок остаются под курсором, а если сменили клавишей, долистав далеко, новый список начинается с начала
+        else
+        {
+            _tail = MathF.Min(_tail, _listTop); // пустота внизу имён папок не прячет
+            if (areNamesWhole) to = MathF.Min(to, _allTop - Space); // были видны целиком и остаются на виду, даже если закреплённых над ними больше нет
+            if ((_isRaised || _naming is not null) && _scroll <= wasTop - Space) to = InSight(to); // список сменился сам, а на имена папок как раз что-то несут или одно из них пишут
+        }
+        top = _listTop;
         _places.Clear();
-        foreach (var letter in _shownPrograms)
+        foreach (var letter in _shownLetters)
         {
             for (int i = 0; i < letter.Items.Count; i++) _places.Add((letter.Items[i], new(TextLeft + i % Columns * RowWidth, top + i / Columns * RowHeight)));
             top += (letter.Items.Count + Columns - 1) / Columns * RowHeight + LetterGap;
         }
-        _tall = MathF.Max(top, _allTop);
-        Go(to, isAnimated: false);
+        SetHollow(group is { Letters.Count: 0 });
+        _tall = MathF.Max(top, _allTop) + (_hollow.IsVisible ? HollowHeight : 0);
+        Go(to, isAnimated: false, isTurned);
         if (chosen is not null && _chosen is null) Choose(_cells.GetValueOrDefault(chosen));
         if (asked is not null && _target is null)
         {
@@ -210,6 +287,229 @@ sealed class StartPage
             else _target.Paint();
         }
         if (_menu.IsOpen) Hush(true);
+    }
+
+    // ---- Папки ----
+
+    IEnumerable<Tab> Names => _tabs.Append(_add);
+
+    ContainerVisual LineOf(int index)
+    {
+        while (_tabLines.Count <= index)
+        {
+            var line = _painter.Compositor.CreateContainerVisual();
+            Melt(line, "c.Offset.Y", TabsHeight / 2 - 8, TabsHeight / 2 + 8, line);
+            _content.Children.InsertAtTop(line);
+            _tabLines.Add(line);
+        }
+        return _tabLines[index];
+    }
+
+    /// <summary>Расставляет над списком имена папок. Не поместились в строку — встают в следующую, а вместо того, которое пишут, стоит поле.</summary>
+    void SetTabs()
+    {
+        StartFolder[] all = [.. _shownPrograms.Select(its => its.Folder)];
+        bool isShown = all.Length > 0;
+        string add = !isShown ? "" : _naming is not null ? L("Готово", "Done") : Service.Folders.CanAdd ? L("Новая папка", "New folder") : "";
+        _add.Say(add);
+        string told = string.Join('\n', [_add.Name, _naming is null ? "" : _naming.Id ?? "new", .. all.Select(its => its.Id + NameOf(its))]);
+        if (told != _tabsTold)
+        {
+            _tabsTold = told;
+            foreach (var tab in _tabs)
+            {
+                _unregister(tab);
+                _tabLines[tab.Line].Children.Remove(tab.Visual);
+            }
+            _tabs.Clear();
+            var (left, end, line) = (TextLeft, End - (_add.Width > 0 ? _add.Width + TabGap : 0), 0);
+            foreach (var folder in all)
+            {
+                string name = _painter.Shorten(NameOf(folder), TextStyle.Small, TabRoom);
+                if (folder.Id == _naming?.Id)
+                {
+                    PutField();
+                    continue;
+                }
+                float at = Take(_painter.Measure(name, TextStyle.Small));
+                var tab = new Tab(_painter, this, folder, name, at, line, () => Show(folder.Id));
+                tab.Say(name);
+                tab.Shift(line * TabsHeight + _tabsAt); // остальные мышь уже ищет там
+                _register(tab);
+                LineOf(line).Children.InsertAtTop(tab.Visual);
+                _tabs.Add(tab);
+            }
+            if (_naming is { Id: null }) PutField();
+            _tabsTall = isShown ? (line + 1) * TabsHeight : 0;
+
+            float Take(float width)
+            {
+                if (left > TextLeft && left + width > end) (left, end, line) = (TextLeft, End, line + 1);
+                float at = left;
+                left += width + TabGap;
+                return at;
+            }
+
+            void PutField() => _fieldAt = new(Take(FieldWidth), line * TabsHeight + (TabsHeight - FieldHeight) / 2 - 1);
+        }
+        PaintTabs();
+        for (int i = 0; i < _tabLines.Count; i++) _tabLines[i].Offset = new(_painter.Align(new(0, _allTop + i * TabsHeight)), 0);
+        ShiftTabs();
+    }
+
+    /// <summary>Белым — папка, которую смотрят. Пока программу несут, белое имя у той, в которую она попадёт, а та, где она и так лежит, бледнее всех.</summary>
+    void PaintTabs()
+    {
+        string? home = _isRaised ? Service.Folders.Of(_carried!.Item) : null;
+        foreach (var tab in Names) tab.Paint(tab == _aim || home is null && tab.Id == _folder ? Palette.Ink : home is not null && tab.Id == home ? Glass.Faint : home is not null || _naming is not null && tab == _add ? Glass.Soft : Glass.Quiet);
+    }
+
+    /// <summary>Мышь ищет их там, куда их увёз список.</summary>
+    void ShiftTabs()
+    {
+        float at = Top + _allTop - _scroll;
+        foreach (var tab in Names) tab.Shift(at - _tabsAt);
+        _tabsAt = at;
+        _field?.Place(new(_fieldAt.X, at + _fieldAt.Y));
+    }
+
+    /// <summary>Имена папок должны быть на виду: на одно из них сейчас положат программу или одно из них напишут. А если открытая папка пуста, то и то, что о ней сказано.</summary>
+    void ShowTabs() => Go(InSight(_scroll), isAnimated: true);
+
+    /// <summary>Ближайшее место прокрутки, при котором видны имена всех папок.</summary>
+    float InSight(float scroll) => Math.Clamp(scroll, MathF.Min((_hollow.IsVisible ? _tall : _listTop) - _height, _allTop - Space), _allTop - Space);
+
+    /// <summary>Где список стоит сейчас.</summary>
+    Spot Here => new(_scroll, _listTop);
+
+    /// <summary>Возвращает список туда, где он стоял, даже если имён папок над ним стало на строку больше или меньше.</summary>
+    void GoBack(Spot to) => Go(to.Scroll > _allTop - Space + Pixel ? to.Scroll + _listTop - to.ListTop : to.Scroll, isAnimated: true);
+
+    /// <summary>Точка экрана: прокрутка стоит только на целых, а места в списке посчитаны точно.</summary>
+    float Pixel => 1 / _painter.Scale;
+
+    /// <summary>Открывает другую папку; закреплённые над списком остаются на месте.</summary>
+    void Show(string folder)
+    {
+        if (folder == _folder || !_tabs.Exists(tab => tab.Id == folder)) return;
+        _folder = folder;
+        Choose(null);
+        Clear();
+        Arrange(isTurned: true);
+        _host.Refresh();
+    }
+
+    void SetHollow(bool isHollow)
+    {
+        if (isHollow && _hollow.Children.Count == 0)
+        {
+            var name = new TextLabel(_painter, TextStyle.Strong, new(TextLeft, 6), new(End - TextLeft, 20));
+            name.Set(L("В папке пока пусто", "This folder is empty"), Glass.Soft);
+            var hint = new TextLabel(_painter, TextStyle.Caption, new(TextLeft, 27), new(End - TextLeft, 20));
+            hint.Set(_painter.Shorten(L("Перетащите программу на имя папки или выберите в её меню «Положить в папку…»", "Drag an app onto the folder name, or pick “Add to folder…” in its menu"), TextStyle.Caption, End - TextLeft), Glass.Quiet);
+            _hollow.Children.InsertAtTop(name.Visual);
+            _hollow.Children.InsertAtTop(hint.Visual);
+        }
+        _hollow.Offset = new(_painter.Align(new(0, _listTop)), 0);
+        _hollow.IsVisible = isHollow;
+    }
+
+    static string NameOf(StartFolder folder) => folder.IsOwn ? folder.Name : folder.Id == $"{AppCategory.System}" ? L("Система", "System") : L("Программы", "Apps");
+
+    void Put(Found item, string folder) => Service.Sort(folders => folders.Put(item, folder));
+
+    // ---- Имя папки ----
+
+    /// <summary>«Новая папка» только что стала словом «Готово» или наоборот, и щелчок по ней — второй от двойного.</summary>
+    bool IsJustTurned => Clock.Now - _turnedAt < DoubleClick;
+
+    /// <summary>Строка, в которой имя сейчас пишут; null, если не пишут.</summary>
+    public TextField? Field => _naming is null ? null : _field;
+
+    /// <summary>На месте имени встаёт поле, и в нём, как в проводнике, уже что-то написано и выделено.</summary>
+    /// <param name="id">Какую папку переименовывают; null — заводят новую.</param>
+    /// <param name="item">Что в новую сразу положат.</param>
+    /// <param name="from">Куда потом вернуть список.</param>
+    void Name(string? id, Found? item, Spot from)
+    {
+        _menu.Close();
+        Choose(null);
+        _turnedAt = Clock.Now;
+        _naming = new(id, item, from, id is null ? FreshName() : Service.Folders.All.First(its => its.Id == id).Name);
+        _name.Forget();
+        _name.Insert(_naming.Before);
+        _name.SelectAll();
+        if (_field is null)
+        {
+            _register(_field = new(_painter, default, new(FieldWidth, FieldHeight), _name, isTaken => isTaken && _takeKeyboard(), text => Clipboard.WriteText(_host.Window, text), _host.Refresh));
+            float hair = MathF.Max(1, MathF.Floor(_painter.Scale)) / _painter.Scale;
+            ((ContainerVisual)_field.Visual).Children.InsertAtBottom(_painter.CreateSprite(_painter.Compositor.CreateColorBrush(Glass.Faint), new(0, FieldHeight - hair), new(FieldWidth, hair)));
+            Visual.Children.InsertAtTop(_field.Visual);
+        }
+        _field.Show(true);
+        _field.SetTyping(true);
+        Arrange();
+        ShowTabs();
+        _host.Refresh();
+    }
+
+    /// <summary>«Новая папка», а если такая уже есть, то с номером.</summary>
+    string FreshName()
+    {
+        string name = L("Новая папка", "New folder"), its = name;
+        for (int i = 2; Service.Folders.All.Any(folder => folder.Name.Equals(its, StringComparison.CurrentCultureIgnoreCase)); i++) its = $"{name} ({i})";
+        return its;
+    }
+
+    /// <summary>Клавиша, пока пишут имя.</summary>
+    public void PressName(VIRTUAL_KEY key)
+    {
+        if (key is VIRTUAL_KEY.VK_RETURN or VIRTUAL_KEY.VK_TAB) EndNaming(isKept: true);
+        else if (key == VIRTUAL_KEY.VK_ESCAPE) EndNaming(isKept: false);
+        else _field!.Press(key);
+    }
+
+    /// <param name="isKept">false — передумали.</param>
+    void EndNaming(bool isKept)
+    {
+        if (_naming is not { } its) return;
+        (_naming, _turnedAt) = (null, Clock.Now);
+        _field!.SetTyping(false);
+        _field.Show(false);
+        string? made = isKept ? Settle(its) : null;
+        if (_isGone) return; // папка стала другой, панель обновилась и карточку, которую больше ничего не держит, закрыла
+        bool isTurned = made is not null && its.Item is null; // она новая и пустая: её и показывают
+        if (isTurned)
+        {
+            _folder = made!;
+            Clear();
+        }
+        Arrange(isTurned);
+        if (isTurned) ShowTabs();
+        else GoBack(its.From);
+        _host.Refresh();
+    }
+
+    /// <summary>Клавиатуру забрало другое окно: остаётся то, что успели написать.</summary>
+    public void LoseKeyboard() => EndNaming(IsTouched);
+
+    /// <summary>Имя уже меняли, или в папку пора положить программу. Нетронутая новая папка никому не нужна.</summary>
+    bool IsTouched => _naming is { } its && (its.Item is not null || _name.Text != its.Before);
+
+    /// <summary>Запоминает то, что написали.</summary>
+    /// <returns>Номер новой папки, если её завели.</returns>
+    string? Settle(Naming its)
+    {
+        string? made = null;
+        string name = string.IsNullOrWhiteSpace(_name.Text) ? its.Before : _name.Text; // папок без имени не бывает
+        Service.Sort(folders =>
+        {
+            if (its.Id is { } id) return folders.Rename(id, name);
+            made = folders.Add(name)?.Id;
+            if (made is not null && its.Item is { } item) folders.Put(item, made);
+            return made is not null;
+        });
+        return made;
     }
 
     static float PinWidth => (End - Side) / PinColumns;
@@ -257,10 +557,10 @@ sealed class StartPage
     bool IsNear(float y, float screens = 1) => y > _scroll - screens * _height && y < _scroll + (screens + 1) * _height;
 
     /// <summary>Рисует то, до чего долистали, и забывает то, что осталось далеко.</summary>
-    void Fill()
+    void Fill(bool isFading)
     {
         foreach (var (key, cell) in _cells.Where(its => !IsNear(its.Value.Place.Y, screens: 3) && !its.Value.IsBusy).ToArray()) Drop(_cells, key, cell);
-        foreach (var letter in _shownPrograms)
+        foreach (var letter in _shownLetters)
         {
             int at = _places.FindIndex(its => ReferenceEquals(its.Item, letter.Items[0]));
             if (at < 0) continue;
@@ -277,26 +577,32 @@ sealed class StartPage
             }
         }
         foreach (var (item, place) in _places)
-            if (IsNear(place.Y) && !_cells.ContainsKey(item.Launch)) _cells[item.Launch] = Add(new(_painter, this, item, place, new(RowWidth, RowHeight), isTile: false));
+            if (IsNear(place.Y) && !_cells.ContainsKey(item.Launch)) _cells[item.Launch] = Add(new(_painter, this, item, place, new(RowWidth, RowHeight), isTile: false), isFading);
     }
 
     // ---- Листают ----
 
     public void Scroll(int steps)
     {
-        if (_menu.IsOpen) return;
+        if (_menu.IsOpen || _naming is not null || _isRaised) return; // имена папок не должны уехать из-под того, что на них кладут
         Lead();
         Go(_scroll + steps * Notch, isAnimated: true);
     }
 
-    void Go(float to, bool isAnimated)
+    /// <summary>
+    /// Пролистывает список. Дальше его конца не уйти, но если открыли папку короче прежней, всё остаётся на месте, с пустотой внизу: иначе имена папок уезжали бы из-под курсора, и второй щелчок попадал бы в закреплённую программу.
+    /// Стоит пролистать назад, и пустота пропадает.
+    /// </summary>
+    void Go(float to, bool isAnimated, bool isFading = false)
     {
-        to = _painter.Align(new(0, Math.Clamp(to, 0, MathF.Max(0, _tall - _height)))).Y;
+        to = _painter.Align(new(0, Math.Clamp(to, 0, MathF.Max(_tail, _tall - _height)))).Y;
+        _tail = MathF.Min(_tail, to);
         float shift = _scroll - to;
         _scroll = to;
         if (shift != 0 && isAnimated) RestAt = Clock.Now + ThumbTime;
         if (shift != 0) foreach (var cell in _pins.Values.Concat(_cells.Values)) cell.Shift(shift);
-        Fill();
+        ShiftTabs();
+        Fill(isFading);
         _painter.Compositor.Ease(_content, "Offset", new(0, -_scroll, 0), isAnimated ? 180 : 1);
     }
 
@@ -308,6 +614,11 @@ sealed class StartPage
     public bool Press(VIRTUAL_KEY key)
     {
         if (_menu.Press(key)) return true;
+        if (_carried is { } carried)
+        {
+            if (key == VIRTUAL_KEY.VK_ESCAPE) carried.Release(null); // передумали нести, а «Пуск» остаётся
+            return true;
+        }
         switch (key)
         {
             case VIRTUAL_KEY.VK_RETURN when _chosen is { } its: Open(its); return true;
@@ -317,6 +628,11 @@ sealed class StartPage
                 _menu.ChooseFirst();
                 return true;
             case VIRTUAL_KEY.VK_RETURN or VIRTUAL_KEY.VK_DELETE: return true; // ничего не выбрано, а поиску под этой страницей отвечать не за что
+            case VIRTUAL_KEY.VK_TAB when _tabs.Count > 0: // как и разделы в поиске
+                int at = _tabs.FindIndex(tab => tab.Id == _folder), by = Keyboard.IsDown(VIRTUAL_KEY.VK_SHIFT) ? -1 : 1;
+                Show(_tabs[(at + by + _tabs.Count) % _tabs.Count].Id!);
+                ShowTabs(); // мыши здесь нет, и видно должно быть, которая открыта
+                return true;
             case VIRTUAL_KEY.VK_NEXT: Go(_scroll + _height - RowHeight, isAnimated: true); return true;
             case VIRTUAL_KEY.VK_PRIOR: Go(_scroll - _height + RowHeight, isAnimated: true); return true;
             case VIRTUAL_KEY.VK_DOWN or VIRTUAL_KEY.VK_UP or VIRTUAL_KEY.VK_LEFT or VIRTUAL_KEY.VK_RIGHT: Step(key); return true;
@@ -347,8 +663,9 @@ sealed class StartPage
         }
         _under?.Dim(); // курсор просто стоит на своём месте
         var (item, place, isTile) = all[next];
-        float tall = isTile ? PinHeight : RowHeight;
-        Go(Math.Clamp(_scroll, place.Y + tall + Space - _height, MathF.Max(0, place.Y - Space)), isAnimated: true); // выбранное всегда на виду, и ячейка для него уже нарисована
+        float tall = isTile ? PinHeight : RowHeight, above = Space + (!isTile && place.Y == _places[0].Place.Y ? _tabsTall : 0); // над первым рядом видны и имена папок
+        float most = MathF.Max(0, place.Y - above);
+        Go(Math.Clamp(_scroll, MathF.Min(place.Y + tall + Space - _height, most), most), isAnimated: true); // выбранное всегда на виду, и ячейка для него уже нарисована
         Choose((isTile ? _pins : _cells).GetValueOrDefault(item.Launch));
 
         static float MiddleOf((Found, Vector2 Place, bool IsTile) its) => its.Place.X + (its.IsTile ? PinWidth : RowWidth) / 2;
@@ -381,20 +698,87 @@ sealed class StartPage
     /// <summary>С Ctrl и Shift — от имени администратора, как и в меню Windows.</summary>
     public void Open(StartCell cell) => _run(cell.Item, cell.Item.CanElevate && Keyboard.IsDown(VIRTUAL_KEY.VK_CONTROL) && Keyboard.IsDown(VIRTUAL_KEY.VK_SHIFT) ? FoundAction.Elevate : FoundAction.Open);
 
-    /// <summary>Значок понесли по сетке: остальные расступаются.</summary>
+    // ---- Несут ----
+
+    /// <summary>Программу понесли. Закреплённая ищет себе место в сетке, и остальные расступаются. А ниже сетки она, как и любая из списка, ждёт, в какую папку её положат.</summary>
     /// <param name="point">Где курсор, в единицах карточки.</param>
     public void Carry(StartCell cell, Vector2 point)
     {
+        if (_carried != cell)
+        {
+            Lead();
+            (_carried, _from) = (cell, (Here, point, _shownPins.TakeWhile(its => its.Launch != cell.Item.Launch).Count()));
+        }
+        bool isAway = !cell.IsTile || _tabsTall > 0 && point.Y > Top + _allTop - Space - _scroll;
+        if (cell.IsTile) Service.Move(cell.Item, isAway ? _from.Place : PlaceAt(point));
+        if (_carried != cell) return; // панель от этого обновилась и могла закрыть карточку
+        if (isAway != _isRaised) Raise(isAway);
+        if (!isAway) return;
+        _ghost!.Offset = new(_painter.Align(point + s_beside), 0);
+        var aim = Vector2.Distance(point, _from.Point) < 2 * DragDistance ? null : Names.FirstOrDefault(tab => tab.Contains(point)) ?? (Contains(point) && point.Y > Top + _listTop - _scroll ? _tabs.Find(tab => tab.Id == _folder) : null); // список под именами — это открытая папка
+        if (aim?.Id == Service.Folders.Of(cell.Item)) aim = null; // она и так здесь
+        if (aim == _aim) return;
+        _aim = aim;
+        PaintTabs();
+        _painter.Compositor.Ease(_ghost, "Scale", new(aim is null ? 1 : 0.75f), 140);
+    }
+
+    /// <summary>Значок идёт за курсором чуть в стороне: имя папки, на которое его несут, должно быть видно.</summary>
+    static readonly Vector2 s_beside = new(10, 12);
+
+    int PlaceAt(Vector2 point)
+    {
         var at = point - new Vector2(Side, Top - _scroll + PinsTop);
         int column = Math.Clamp((int)(at.X / PinWidth), 0, PinColumns - 1), row = Math.Max(0, (int)(at.Y / PinHeight));
-        Service.Move(cell.Item, Math.Min(row * PinColumns + column, _shownPins.Count - 1));
+        return Math.Min(row * PinColumns + column, _shownPins.Count - 1);
+    }
+
+    /// <summary>Её отпустили.</summary>
+    /// <param name="isPut">false — передумали или мышь отняли, и всё встаёт, как было.</param>
+    public void Drop(StartCell cell, bool isPut)
+    {
+        if (_carried != cell) return;
+        var (aim, from, wasRaised) = (isPut ? _aim : null, _from, _isRaised);
+        if (!isPut && cell.IsTile) Service.Move(cell.Item, from.Place);
+        if (wasRaised) Raise(false);
+        _carried = null;
+        if (aim is { Id: null })
+        {
+            Name(null, cell.Item, from.List);
+            return;
+        }
+        if (aim is { Id: { } id }) Put(cell.Item, id);
+        Refresh();
+        if (wasRaised) GoBack(from.List);
+    }
+
+    /// <summary>Поднимает программу над списком: у курсора появляется её значок, а сама она бледнеет. Или опускает.</summary>
+    void Raise(bool isRaised)
+    {
+        const int time = 140;
+        (_isRaised, _aim) = (isRaised, null);
+        var cell = _carried!;
+        _painter.Compositor.Fade(cell.Visual, isRaised ? Palette.Aside : 1, time);
+        if (isRaised)
+        {
+            if (_ghost is not null) Visual.Children.Remove(_ghost);
+            var picture = new PictureView(_painter, default, cell.Side, 4) { GlyphColor = Glass.Faint };
+            picture.Set(PictureOf(cell.Item, cell.Side), Icons.App, Palette.White(0));
+            _ghost = _painter.Compositor.CreateContainerVisual();
+            (_ghost.Size, _ghost.CenterPoint) = (new(cell.Side), new(cell.Side / 2, cell.Side / 2, 0));
+            _ghost.Children.InsertAtTop(picture.Visual);
+            Visual.Children.InsertAtTop(_ghost);
+            ShowTabs();
+        }
+        else _painter.Compositor.Fade(_ghost!, 0, time);
+        PaintTabs();
     }
 
     // ---- Меню ----
 
-    /// <summary>Меню уже открыто: мышь сначала ищут в нём. Кнопки внизу сменяют его и без лишнего щелчка.</summary>
+    /// <summary>Меню уже открыто: мышь сначала ищут в нём. Пока пишут имя папки, щелчок мимо него только заканчивает это. Кнопки внизу сменяют его и без лишнего щелчка.</summary>
     /// <returns>null, если меню здесь ни при чём.</returns>
-    public Control? FindInMenu(Vector2 point) => _menu.Find(point) is { } its && !(_menu.IsOutside(its) && (_user.Contains(point) || _power.Contains(point))) ? its : null;
+    public Control? FindInMenu(Vector2 point) => _naming is not null ? _field!.Contains(point) ? _field : _add.Contains(point) ? _add : _aside : _menu.Find(point) is { } its && !(_menu.IsOutside(its) && (_user.Contains(point) || _power.Contains(point))) ? its : null;
 
     public bool IsMenuOpen => _menu.IsOpen;
 
@@ -421,6 +805,7 @@ sealed class StartPage
         _isHushed = isAbout;
         foreach (var cell in _pins.Values.Concat(_cells.Values)) _painter.Compositor.Fade(cell.Visual, isAbout && cell != _target ? Palette.Aside : 1, time);
         foreach (var letter in _letters.Values) _painter.Compositor.Fade(letter.Label.Visual, isAbout ? Palette.Aside : 1, time);
+        foreach (var tab in Names) _painter.Compositor.Fade(tab.Visual, isAbout ? Palette.Aside : 1, time);
     }
 
     /// <summary>Край списка меню закрывает собой: иначе из-под него торчали бы обрезки строки.</summary>
@@ -468,25 +853,68 @@ sealed class StartPage
     /// <summary>По карточке щёлкнули правой кнопкой: у курсора встаёт меню программы, которая под ним, а прежнее закрывается.</summary>
     public void Ask(Control control, Vector2 point)
     {
-        if (_menu.TakeRight(control)) return;
+        if (_naming is not null)
+        {
+            if (control == _aside && !IsJustTurned) EndNaming(IsTouched);
+            return;
+        }
+        if (_menu.TakeRight(control, point)) return;
         _menu.Close();
-        if (_isShown && _pins.Values.Concat(_cells.Values).FirstOrDefault(cell => cell.Contains(point)) is { } cell) Ask(cell, point);
+        if (!_isShown) return;
+        if (_pins.Values.Concat(_cells.Values).FirstOrDefault(cell => cell.Contains(point)) is { } cell) Ask(cell, point);
+        else if (_tabs.Find(tab => tab.Contains(point)) is { IsOwn: true, Id: { } id }) AskFolder(id, point);
     }
 
     void Ask(StartCell cell, Vector2 point)
     {
         var (item, search) = (cell.Item, _host.Services.Search);
         List<MenuLine> lines = [Service.IsPinned(item) ? new(Icons.Unpin, L("Открепить от «Пуска»", "Unpin from Start"), () => Service.Unpin(item)) : new(Icons.Pin, L("Закрепить в «Пуске»", "Pin to Start"), () => Service.Pin(item))];
+        if (_tabsTall > 0) lines.Add(new(Icons.MoveTo, L("Положить в папку…", "Add to folder…"), () => AskWhere(cell, point)));
         if (item.CanElevate) lines.Add(new(Icons.Admin, SearchCard.NameOf(FoundAction.Elevate), () => _run(item, FoundAction.Elevate)));
         if (item.Path.Length > 0) lines.Add(new(Icons.OpenFolder, SearchCard.NameOf(FoundAction.Reveal), () => _run(item, FoundAction.Reveal)));
         var pin = search.IsPinned(item) ? FoundAction.Unpin : FoundAction.Pin;
         lines.Add(new(Icons.Taskbar, SearchCard.NameOf(pin), () => search.Run(item, pin)));
         if (Service.CanUninstall(item)) lines.Add(new(Icons.Bin, L("Удалить…", "Uninstall…"), () => _leave(Service.OpenUninstall)));
+        ShowAbout(cell, point, lines);
+    }
+
+    /// <summary>Меню о программе встаёт у курсора.</summary>
+    void ShowAbout(StartCell cell, Vector2 point, IReadOnlyList<MenuLine> lines)
+    {
         (_topic, _target) = (Topic.Program, cell);
         cell.Paint();
-        float tall = CardMenu.TallOf(lines.Count);
-        _menu.Show(point + new Vector2(2), isAbove: point.Y + tall > Limits.Bottom, isLeftward: false, Limits, lines);
+        ShowAt(point, lines);
+    }
+
+    void ShowAt(Vector2 point, IReadOnlyList<MenuLine> lines, string note = "")
+    {
+        _menu.Show(point + new Vector2(2), isAbove: point.Y + CardMenu.TallOf(lines.Count) > Limits.Bottom, isLeftward: false, Limits, lines, note);
         _host.Refresh();
+    }
+
+    /// <summary>На месте меню программы встают папки; та, в которой она лежит, отмечена.</summary>
+    void AskWhere(StartCell cell, Vector2 point)
+    {
+        var (item, folders) = (cell.Item, Service.Folders);
+        cell = (cell.IsTile ? _pins : _cells).GetValueOrDefault(item.Launch) ?? cell; // пока меню было открыто, список могли нарисовать заново
+        string home = folders.Of(item);
+        List<MenuLine> lines = [.. folders.All.Select(its => new MenuLine(its.Id == home ? Icons.Check : Icons.Folder, NameOf(its), () => Put(item, its.Id)))];
+        if (folders.CanAdd) lines.Add(new(Icons.NewFolder, L("Новая папка", "New folder"), () => Name(null, item, Here)));
+        int most = Math.Max(2, (int)((Limits.Height - CardMenu.TallOf(0)) / CardMenu.RowHeight)); // на низком экране все не поместятся
+        ShowFrom(0);
+
+        void ShowFrom(int first)
+        {
+            var rest = lines[first..];
+            ShowAbout(cell, point, rest.Count <= most ? rest : [.. rest[..(most - 1)], new(Icons.More, L("Ещё", "More"), () => ShowFrom(first + most - 1))]);
+        }
+    }
+
+    void AskFolder(string id, Vector2 point)
+    {
+        _topic = Topic.Folder;
+        ShowAt(point, [new(Icons.Rename, L("Переименовать", "Rename"), () => Name(id, null, Here)), new(Icons.Bin, L("Удалить папку", "Delete folder"), () => Service.Sort(folders => folders.Remove(id)))],
+            L("Сами программы останутся: они вернутся в «Программы» и «Систему».", "The apps themselves stay: they go back to Apps and System."));
     }
 
     static string NameOf(PowerAction action) => action switch
@@ -524,6 +952,21 @@ sealed class StartPage
     static int SideOf(Painter painter, float size) => (int)MathF.Ceiling(size * painter.Scale);
     public static int RowSide(Painter painter) => SideOf(painter, StartCell.RowIcon);
     public static int TileSide(Painter painter) => SideOf(painter, StartCell.TileIcon);
+
+    /// <summary>Имя папки над списком: такое же слово, как у разделов в поиске. Без папки это «Новая папка» у правого края.</summary>
+    /// <param name="edge">Край, к которому оно прижато.</param>
+    /// <param name="line">В которой строке.</param>
+    sealed class Tab(Painter painter, StartPage page, StartFolder? folder, string name, float edge, int line, Action click) : Word(painter, edge, TabsHeight / 2, isRight: folder is null, click)
+    {
+        public string? Id => folder?.Id;
+        public bool IsOwn => folder?.IsOwn == true;
+        public string Name { get; private set; } = name;
+        public int Line => line;
+
+        public void Say(string name) => Set(Name = name, Glass.Quiet);
+        public void Paint(Windows.UI.Color color) => Set(Name, color);
+        public override bool Contains(Vector2 point) => page.Contains(point) && base.Contains(point); // уехавшее под строку не нажимается
+    }
 
     /// <summary>Ячейка с программой: в сетке закреплённых имя под значком, в общем списке — справа от него. Подложки нет: под курсором имя белеет, а значок чуть крупнее.</summary>
     internal sealed class StartCell : Control
@@ -570,6 +1013,8 @@ sealed class StartPage
         public Found Item { get; set; }
         public Vector2 Place { get; private set; }
         public bool IsTile { get; }
+        /// <summary>Сторона значка.</summary>
+        public float Side => _side;
         /// <summary>Середина значка на карточке.</summary>
         public Vector2 Heart => Position + new Vector2(IsTile ? Size.X / 2 : _side / 2, IsTile ? TileTop + _side / 2 : Size.Y / 2);
         /// <summary>Нажат, выбран, или под курсором.</summary>
@@ -632,15 +1077,16 @@ sealed class StartPage
 
         public override void Drag(Vector2 point)
         {
-            if (!IsTile || _pressedAt is not { } start) return;
+            if (_pressedAt is not { } start) return;
             _isCarried |= Vector2.Distance(point, start) > DragDistance;
             if (_isCarried) _page.Carry(this, point);
         }
 
         public override void Release(Vector2? point)
         {
-            bool isClick = !_isCarried && point is { } at && Contains(at);
+            var (isCarried, isClick) = (_isCarried, _pressedAt is not null && !_isCarried && point is { } at && Contains(at));
             (_pressedAt, _isCarried) = (null, false);
+            if (isCarried) _page.Drop(this, isPut: point is not null);
             if (isClick) _page.Open(this);
         }
     }

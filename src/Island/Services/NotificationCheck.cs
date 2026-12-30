@@ -47,7 +47,7 @@ static class NotificationCheck
         catch (Exception e)
         {
             Log.Write("проверка", $"не вышла: {Log.Describe(e)}");
-            answer = L("Windows не приняла уведомление. Пришлите журнал автору", "Windows did not take the notification. Send the log to the author");
+            answer = L("Windows не приняла уведомление. Журнал для автора: «Система»", "Windows did not take the notification. Log for the author: System page");
         }
         Log.Write("проверка", $"ответ: {answer}");
         return answer;
@@ -81,8 +81,8 @@ static class NotificationCheck
             Log.Write("проверка", $"окошко Windows через {shown:0.00} с, слушатель через {listed:0.00} с, остров через {told:0.00} с, режим {mode}");
             if (!double.IsNaN(told)) return DrawsItself() ? L("Остров работает. В Telegram включите «Использовать уведомления Windows»", "The island works. In Telegram turn on “Use Windows notifications”") : L("Работает. Если мессенджер молчит, включите в нём уведомления Windows", "It works. If a messenger is silent, turn on Windows notifications in it");
             if (mode != ToastNotificationMode.Unrestricted) return L("Включено «Не беспокоить»: молчат и Windows, и остров", "“Do not disturb” is on: both Windows and the island stay silent");
-            if (double.IsNaN(listed)) return double.IsNaN(shown) ? L("Windows не показала уведомление. Пришлите журнал автору", "Windows did not show the notification. Send the log to the author") : L("Windows не сообщила о нём острову. Пришлите журнал автору", "Windows did not tell the island about it. Send the log to the author");
-            return L("Уведомление пришло, но остров его не показал. Пришлите журнал автору", "The notification came, but the island did not show it. Send the log to the author");
+            if (double.IsNaN(listed)) return double.IsNaN(shown) ? L("Windows не показала уведомление. Журнал для автора: «Система»", "Windows did not show the notification. Log for the author: System page") : L("Windows не сообщила о нём острову. Журнал для автора: «Система»", "Windows did not tell the island about it. Log for the author: System page");
+            return L("Уведомление пришло, но остров его не показал. Журнал для автора: «Система»", "The notification came, but the island did not show it. Log for the author: System page");
         }
         finally
         {

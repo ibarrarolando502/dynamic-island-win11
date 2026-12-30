@@ -7,13 +7,14 @@ using Windows.Win32.UI.Input.KeyboardAndMouse;
 
 namespace Island.Preferences;
 
-enum SettingsTab { Keys, Island, Dates, Countries }
+/// <summary>Страницы окна. Названия наверху есть у всех, кроме последней: список стран открывают из календаря.</summary>
+enum SettingsTab { Keys, Island, Taskbar, Dates, System, Countries }
 
 /// <summary>Всё содержимое окна: переключатель страниц и страница под ним. Раздаёт мышь и клавиши и помнит, где сейчас клавиатура.</summary>
 sealed class SettingsView
 {
     const float SegmentsTop = 14, PageTop = SegmentsTop + Segments.Height + 22;
-    readonly string[] _names = [L("Клавиши", "Keys"), L("Остров", "Island"), L("Календарь", "Calendar")];
+    readonly string[] _names = [L("Клавиши", "Keys"), L("Остров", "Island"), L("Панель", "Taskbar"), L("Календарь", "Calendar"), L("Система", "System")];
 
     readonly Painter _painter;
     readonly Vector2 _size;
@@ -21,7 +22,7 @@ sealed class SettingsView
     readonly Segments _segments;
     readonly Stop _segmentsStop;
     readonly FocusRing _ring;
-    readonly PreferencePage?[] _pages = new PreferencePage?[4];
+    readonly PreferencePage?[] _pages = new PreferencePage?[Enum.GetValues<SettingsTab>().Length];
     PreferencePage _page;
     Control? _hovered, _pressed;
     Vector2? _pointer;
@@ -48,6 +49,8 @@ sealed class SettingsView
 
     public ContainerVisual Visual { get; }
     public SettingsTab Current { get; private set; }
+    /// <summary>Какое из названий наверху выбрано.</summary>
+    int Segment => (int)(Current == SettingsTab.Countries ? SettingsTab.Dates : Current);
     public bool IsOverText => _hovered is TextField;
 
     PreferencePage PageOf(SettingsTab tab)
@@ -58,6 +61,8 @@ sealed class SettingsView
         {
             SettingsTab.Keys => new KeysPage(_painter, position, size, _desk),
             SettingsTab.Island => new IslandPage(_painter, position, size, _desk),
+            SettingsTab.Taskbar => new TaskbarPage(_painter, position, size, _desk),
+            SettingsTab.System => new SystemPage(_painter, position, size, _desk),
             SettingsTab.Dates => new DatesPage(_painter, position, size, _desk, () => Turn(SettingsTab.Countries)),
             _ => new CountriesPage(_painter, position, size, _desk, () => Turn(SettingsTab.Dates)),
         };
@@ -66,7 +71,7 @@ sealed class SettingsView
         return _pages[(int)tab] = page;
     }
 
-    void Turn(SettingsTab tab)
+    public void Turn(SettingsTab tab)
     {
         var page = PageOf(tab);
         if (_page.Visual.IsVisible)
@@ -80,7 +85,7 @@ sealed class SettingsView
         (_page, Current) = (page, tab);
         page.Visual.IsVisible = true;
         page.Open();
-        _segments.Set(Math.Min((int)tab, _names.Length - 1));
+        _segments.Set(Segment);
         // В списке стран сразу печатают, а после него клавиатура возвращается к строке, которая его открыла.
         if (tab == SettingsTab.Countries) Focus(page.Stops.Last());
         else if (before == SettingsTab.Countries && tab == SettingsTab.Dates) Focus(page.Stops.ElementAt(1));
@@ -179,7 +184,7 @@ sealed class SettingsView
                 _focus?.Act();
                 break;
             case VIRTUAL_KEY.VK_LEFT or VIRTUAL_KEY.VK_RIGHT when _focus == _segmentsStop:
-                int index = Math.Min((int)Current, _names.Length - 1) + (key == VIRTUAL_KEY.VK_LEFT ? -1 : 1);
+                int index = Segment + (key == VIRTUAL_KEY.VK_LEFT ? -1 : 1);
                 if (index >= 0 && index < _names.Length) Turn((SettingsTab)index);
                 break;
             case VIRTUAL_KEY.VK_UP: Step(-1, isTab: false); break;
