@@ -24,10 +24,11 @@ sealed record DockServices(IDockApps Apps, ITrayIcons Tray, INetworkService Netw
     /// <summary>Всё это понарошку, см. <see cref="DockDemo"/>: в настоящих настройках от такой панели ничего не остаётся.</summary>
     public bool IsDemo { get; init; }
 
-    /// <summary>Затишье: силу сигнала и пропавшие значки Windows не сообщает.</summary>
+    /// <summary>Затишье: силу сигнала, пропавшие значки и снятую ловушку клавиш Windows не сообщает.</summary>
     public void CleanUp()
     {
         Network.Refresh();
+        Keys.Renew();
         if (Tray is not TrayHost tray) return;
         tray.Sweep();
         tray.Check();

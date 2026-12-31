@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Island.Core.Dock;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.WindowsAndMessaging;
@@ -14,6 +15,8 @@ sealed unsafe class ShellMessages : IDisposable
     public const uint Flash = 0x8006;
     /// <summary>Сменился заголовок, значок или кончилась просьба внимания.</summary>
     public const uint Redraw = 6;
+    /// <summary>Свои сообщения, см. <see cref="HotkeyDue"/> и <see cref="Taken"/>.</summary>
+    public const uint Due = PInvoke.WM_APP + 1, TakenOver = PInvoke.WM_APP + 2;
 
     static ShellMessages? s_instance;
 
@@ -37,14 +40,20 @@ sealed unsafe class ShellMessages : IDisposable
     public event Action<uint, nint>? Received;
     /// <summary>Нажали сочетание, которое записано за этим окном.</summary>
     public event Action<int>? HotkeyPressed;
+    /// <summary>Сочетание с этим номером нажали за человека, и к этому времени оно уже должно было прийти.</summary>
+    public event Action<int>? HotkeyDue;
+    /// <summary>Меню Windows закрыли, чтобы вместо него открыть своё.</summary>
+    public event Action<WinWish, nint>? Taken;
     /// <summary>Невидимое окно: сделав активным его, можно нажать за человека клавиши, даже если до этого была активна программа с правами администратора.</summary>
     public nint Hwnd => _window;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(System.Runtime.CompilerServices.CallConvStdcall)])]
     static LRESULT WindowProcedure(HWND window, uint message, WPARAM w, LPARAM l)
     {
-        if (s_instance is not { } self || message != self._message && message != PInvoke.WM_HOTKEY) return PInvoke.DefWindowProc(window, message, w, l);
+        if (s_instance is not { } self || message != self._message && message is not (PInvoke.WM_HOTKEY or Due or TakenOver)) return PInvoke.DefWindowProc(window, message, w, l);
         if (message == PInvoke.WM_HOTKEY) self.HotkeyPressed?.Invoke((int)w.Value);
+        else if (message == Due) self.HotkeyDue?.Invoke((int)w.Value);
+        else if (message == TakenOver) self.Taken?.Invoke((WinWish)w.Value, l.Value);
         else self.Received?.Invoke((uint)w.Value, l.Value);
         return default;
     }

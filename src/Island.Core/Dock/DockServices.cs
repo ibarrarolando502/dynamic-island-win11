@@ -217,8 +217,10 @@ public interface IWinKeys
     /// <summary>Хочет ли этого человек.</summary>
     bool IsOn { set; }
     event Action<WinWish>? Pressed;
-    /// <summary>Открылся «Пуск» Windows, хотя должен был свой: ловушку пора поставить заново.</summary>
+    /// <summary>Ставит ловушку заново: Windows могла её снять, и сообщать об этом она не станет.</summary>
     void Renew();
+    /// <summary>Окна «Пуска» и поиска самой Windows; 0, если таких ещё нет. Если какое-то из них всё же откроется, вместо него попросят своё.</summary>
+    void Watch(nint start, nint search);
 }
 
 /// <summary>«Не беспокоить» самой Windows: с ним молчит и она, и остров.</summary>

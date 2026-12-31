@@ -155,6 +155,7 @@ static class Program
 
         if (!s_isIsland) return;
         SystemTaskbar.Restore(); // без панели задач человек остаться не должен
+        WinKeys.Restore(); // и без «Пуска»
         LevelWindow.Restore(); // иначе громкость не показывал бы уже никто
         Task.Run(ToastWindow.Restore).Wait(500); // а уведомления — Windows
     }

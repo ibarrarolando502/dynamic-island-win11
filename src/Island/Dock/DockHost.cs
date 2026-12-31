@@ -42,7 +42,7 @@ sealed class DockHost : IDisposable
     bool _isStale, _hadLitter;
     double _preparedAt = double.NegativeInfinity;
     nint _foreground;
-    HWND _start;
+    HWND _start, _search; // окна самой Windows
     readonly HWINEVENTHOOK _cloaks;
     static DockHost? s_instance; // системный обработчик не принимает свой параметр
     (Rectangle Panel, Rectangle Icons) _corners; // то, что о панели уже сказано программам
@@ -203,6 +203,7 @@ sealed class DockHost : IDisposable
     public void ReadSettings()
     {
         Services.Keys.IsOn = _settings.CatchesWin;
+        LookAtFlyouts(); // клавиши могли взять себе только что, и меню Windows пора готовить
         _buttons = [.. Enum.GetValues<DockButton>().Where(button => _settings.HasButton(button) && (button != DockButton.Widgets || Widgets.AreHere))];
         Refresh();
     }
@@ -337,42 +338,19 @@ sealed class DockHost : IDisposable
         if (objectId == (int)OBJECT_IDENTIFIER.OBJID_WINDOW) s_instance?.LookAtFlyouts();
     }
 
-    /// <summary>
-    /// Что из окошек Windows открыто и где. «Пуск» открывается вместе с поиском, и активным становится поиск, поэтому «Пуск» узнаётся по своему окну: закрытое, оно никуда не девается, а только скрыто самой системой.
-    /// </summary>
+    /// <summary>Что из окошек Windows открыто и где. «Пуск» открывается вместе с поиском, и активным становится поиск, поэтому «Пуск» узнаётся по своему окну.</summary>
     unsafe void LookAtFlyouts()
     {
-        var window = StartWindow;
-        bool isStart = !window.IsNull && PInvoke.IsWindowVisible(window) && ToastWindow.IsShown(window);
-        if (!isStart) window = PInvoke.GetForegroundWindow();
-        nint monitor = isStart || ToastWindow.IsShown(window) && IsFlyout(window) ? (nint)PInvoke.MonitorFromWindow(window, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST).Value : 0;
+        if (!PInvoke.IsWindow(_start)) _start = WindowsMenus.Find(WinWish.Start);
+        if (!PInvoke.IsWindow(_search)) _search = WindowsMenus.Find(WinWish.Search);
+        Services.Keys.Watch(_start, _search);
+        bool isStart = WindowsMenus.IsOpen(_start);
+        var window = isStart ? _start : PInvoke.GetForegroundWindow();
+        nint monitor = isStart || ToastWindow.IsShown(window) && WindowsMenus.Is(window) ? (nint)PInvoke.MonitorFromWindow(window, MONITOR_FROM_FLAGS.MONITOR_DEFAULTTONEAREST).Value : 0;
         if (monitor == FlyoutMonitor && isStart == IsStartOpen) return;
         (FlyoutMonitor, IsStartOpen) = (monitor, isStart);
         if (monitor != 0) Services.Keys.Renew(); // «Пуск» или поиск Windows: клавиши должны были открыть свои
         Refresh();
-    }
-
-    /// <summary>Поиск, быстрые настройки, центр уведомлений. Рисуют их особые процессы Windows, а класс у окон тот же, что у приложений из магазина.</summary>
-    static unsafe bool IsFlyout(HWND window)
-    {
-        const int length = 48;
-        var name = stackalloc char[length];
-        return new ReadOnlySpan<char>(name, PInvoke.GetClassName(window, name, length)) is CoreWindow or "ControlCenterWindow" && Path.GetFileName(WindowOwner.PathOf(window))?.ToLowerInvariant() is "searchhost.exe" or "shellexperiencehost.exe" or "shellhost.exe";
-    }
-
-    const string CoreWindow = "Windows.UI.Core.CoreWindow";
-
-    /// <summary>Окно меню «Пуск»; пустое, если его процесс ещё не запущен.</summary>
-    HWND StartWindow
-    {
-        get
-        {
-            if (!_start.IsNull && PInvoke.IsWindow(_start)) return _start;
-            _start = default;
-            for (HWND window = default; _start.IsNull && !(window = PInvoke.FindWindowEx(default, window, CoreWindow, null)).IsNull;)
-                if (Path.GetFileName(WindowOwner.PathOf(window))?.Equals("StartMenuExperienceHost.exe", StringComparison.OrdinalIgnoreCase) == true) _start = window;
-            return _start;
-        }
     }
 
     /// <summary>В параметрах Windows что-то поменяли: формат времени, цвет, прозрачность.</summary>

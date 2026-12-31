@@ -481,6 +481,7 @@ static class DockDemo
         public bool IsOn { set { } }
         public event Action<WinWish>? Pressed { add { } remove { } }
         public void Renew() { }
+        public void Watch(nint start, nint search) { }
     }
 
     sealed class Start : IStartService

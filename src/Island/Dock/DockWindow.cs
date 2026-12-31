@@ -185,7 +185,13 @@ sealed unsafe class DockWindow : IDisposable
     /// Кому вернётся клавиатура. Окно, с которым работали, могло тем временем закрыться или свернуться: тогда следующему, как решила бы и сама Windows.
     /// Рабочему столу, если были не на нём, — только когда открытых окон нет: печатать там нечего, а Alt+F4 предложил бы выключить компьютер.
     /// </summary>
-    HWND Home => DockApps.IsOpen(_before) ? DockApps.Front(_before) : DockApps.Latest is not 0 and var latest ? DockApps.Front((HWND)latest) : PInvoke.GetShellWindow();
+    HWND Home => DockApps.IsOpen(_before) ? DockApps.Front(_before) : Last;
+    static HWND Last => DockApps.Latest is not 0 and var latest ? DockApps.Front((HWND)latest) : PInvoke.GetShellWindow();
+
+    /// <summary>У кого клавиатуру забрало невидимое окно острова, см. <see cref="WinKeys"/>; пустое, если она не у него.</summary>
+    public static HWND Lender { get; set; }
+    /// <summary>Своё меню ею не воспользовалось, а печатать в невидимом окне нечего.</summary>
+    public static void GiveUp() => PInvoke.SetForegroundWindow(DockApps.IsOpen(Lender) ? DockApps.Front(Lender) : Last);
 
     /// <summary>Активное окно, а пока клавиатура у панели — то, которому она вернётся.</summary>
     public static HWND Foreground
@@ -206,6 +212,7 @@ sealed unsafe class DockWindow : IDisposable
         // Невидимое окно заводит программа, у которой уже открывали меню: возвращать клавиатуру нужно не ей, а тому, с чем работали до неё. Не нужна она и острову: без неё его карточка закроется.
         if (s_windows.TryGetValue(active, out var other)) _before = other._before; // щёлкали по панели другого экрана
         else if (DockApps.IsOpen(active) && WindowOwner.ProcessOf(active) != (uint)Environment.ProcessId) _before = active;
+        else if (DockApps.IsOpen(Lender)) _before = Lender;
         if (PInvoke.SetForegroundWindow(_input)) return true;
         var info = new GUITHREADINFO { cbSize = (uint)sizeof(GUITHREADINFO) };
         if (PInvoke.GetGUIThreadInfo(0, ref info) && !info.hwndMenuOwner.IsNull) PInvoke.PostMessage(info.hwndMenuOwner, PInvoke.WM_CANCELMODE, default, default);

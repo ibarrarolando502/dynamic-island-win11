@@ -151,60 +151,107 @@ public class TaskbarPinsTests
 
 public class WinTapTests
 {
-    const int Win = WinTap.LeftWin, Right = WinTap.RightWin, S = WinTap.S, E = 0x45, L = 0x4C;
+    const int Win = WinTap.LeftWin, Right = WinTap.RightWin, S = WinTap.S, E = 0x45, L = 0x4C, W = 0x57, Shift = 0xA0;
 
-    static (string Wishes, string Eaten) Play(params (int Key, bool IsUp, uint Time, bool WasDown, bool Others)[] steps)
+    /// <summary>То же, что делает ловушка: S спрашивают раньше Windows, остальное — когда клавиша до неё дошла.</summary>
+    static (string Wishes, string Eaten) Play(params (int Key, bool IsUp, uint Time)[] steps) => Play(_ => false, steps);
+
+    /// <param name="isTaken">Забрала ли клавишу себе другая программа, раньше Windows.</param>
+    static (string Wishes, string Eaten) Play(Func<int, bool> isTaken, params (int Key, bool IsUp, uint Time)[] steps)
     {
         var tap = new WinTap();
         var held = new HashSet<int>();
         List<string> wishes = [], eaten = [];
-        foreach (var (key, isUp, time, wasDown, others) in steps)
+        foreach (var (key, isUp, time) in steps)
         {
-            var (wish, isEaten) = tap.Take(key, isUp, time, wasDown, held.Contains(Win) || held.Contains(Right), others);
-            if (wish != WinWish.None) wishes.Add($"{wish}");
+            bool hasOthers = held.Contains(Shift);
+            var (wish, isEaten) = key == S ? tap.TakeS(isUp, time, held.Contains(Win) || held.Contains(Right), hasOthers) : default;
             if (isEaten) eaten.Add($"{key:X}{(isUp ? '-' : '+')}");
-            if (isUp) held.Remove(key);
-            else if (!isEaten) held.Add(key);
+            else if (!isTaken(key))
+            {
+                if (tap.Take(key, isUp, hasOthers) is var other && other != WinWish.None) wish = other;
+                if (isUp) held.Remove(key);
+                else held.Add(key);
+            }
+            if (wish != WinWish.None) wishes.Add($"{wish}");
         }
         return (string.Join(' ', wishes), string.Join(' ', eaten));
     }
 
     [Fact]
-    public void Lone_Win_opens_Start() => Assert.Equal(("Start Start", ""), Play((Win, false, 0, false, false), (Win, true, 80, true, false), (Right, false, 900, false, false), (Right, true, 980, true, false)));
+    public void Lone_Win_opens_Start() => Assert.Equal(("Start Start", ""), Play((Win, false, 0), (Win, true, 80), (Right, false, 900), (Right, true, 980)));
 
     [Fact]
-    public void Held_Win_repeats_and_is_still_alone() => Assert.Equal(("Start", ""), Play((Win, false, 0, false, false), (Win, false, 500, true, false), (Win, false, 530, true, false), (Win, true, 560, true, false)));
+    public void Held_Win_repeats_and_is_still_alone() => Assert.Equal(("Start", ""), Play((Win, false, 0), (Win, false, 500), (Win, false, 530), (Win, true, 560)));
 
     [Theory]
     [InlineData(E)]
     [InlineData(L)]
     [InlineData(0x09)]
-    public void Other_combinations_pass_untouched(int key) => Assert.Equal(("", ""), Play((Win, false, 0, false, false), (key, false, 50, false, false), (key, true, 90, true, false), (Win, true, 120, true, false)));
+    public void Other_combinations_pass_untouched(int key) => Assert.Equal(("", ""), Play((Win, false, 0), (key, false, 50), (key, true, 90), (Win, true, 120)));
 
     [Fact]
-    public void Win_with_Ctrl_or_Shift_is_not_alone() => Assert.Equal(("", ""), Play((Win, false, 0, false, true), (Win, true, 80, true, true)));
+    public void Win_with_Ctrl_or_Shift_is_not_alone()
+    {
+        Assert.Equal(("", ""), Play((Shift, false, 0), (Win, false, 50), (Win, true, 90), (Shift, true, 200)));
+        Assert.Equal(("", ""), Play((Win, false, 0), (Shift, false, 50), (Shift, true, 90), (Win, true, 200)));
+    }
+
+    /// <summary>Бежали в игре и нажали Win: Windows смотрит только на то, что было между нажатием и отпусканием.</summary>
+    [Fact]
+    public void Key_held_before_Win_does_not_matter_until_it_moves()
+    {
+        Assert.Equal(("Start", ""), Play((W, false, 0), (Win, false, 50), (Win, true, 130), (W, true, 300)));
+        Assert.Equal(("", ""), Play((W, false, 0), (Win, false, 50), (W, true, 90), (Win, true, 130)));
+    }
+
+    /// <summary>До 31.12.2026 ловушка этого не знала, и открывалось меню Windows.</summary>
+    [Theory]
+    [InlineData(W)]
+    [InlineData(Shift)]
+    public void Held_Win_is_alone_again_once_it_repeats(int key) => Assert.Equal(("Start", ""), Play((key, false, 0), (Win, false, 50), (key, true, 90), (Win, false, 550), (Win, false, 580), (Win, true, 600)));
 
     [Fact]
-    public void Both_Win_keys_open_nothing() => Assert.Equal(("", ""), Play((Win, false, 0, false, false), (Right, false, 20, false, false), (Right, true, 60, true, false), (Win, true, 90, true, false)));
+    public void First_of_two_Win_keys_opens_Start() => Assert.Equal(("Start", ""), Play((Win, false, 0), (Right, false, 20), (Right, true, 60), (Win, true, 90)));
 
     [Fact]
-    public void Win_S_opens_search_once_and_hides_S() => Assert.Equal(("Search", "53+ 53+ 53-"), Play((Win, false, 0, false, false), (S, false, 60, false, false), (S, false, 560, false, false), (S, true, 600, false, false), (Win, true, 700, true, false)));
+    public void Key_taken_by_another_program_is_unknown_to_Windows()
+    {
+        Assert.Equal(("Start", ""), Play(key => key == E, (Win, false, 0), (E, false, 50), (E, true, 90), (Win, true, 120)));
+        Assert.Equal(("", ""), Play(key => key == Win, (Win, false, 0), (Win, true, 80))); // нажатие ушло в виртуальную машину
+    }
 
     [Fact]
-    public void S_released_after_Win_is_hidden_too() => Assert.Equal(("Search", "53+ 53+ 53-"), Play((Win, false, 0, false, false), (S, false, 60, false, false), (Win, true, 100, true, false), (S, false, 560, false, false), (S, true, 600, false, false)));
+    public void Release_without_a_press_opens_nothing() => Assert.Equal(("", ""), Play((Win, true, 0)));
 
     [Fact]
-    public void Plain_S_and_Win_Shift_S_pass() => Assert.Equal(("", ""), Play((S, false, 0, false, false), (S, true, 40, true, false), (Win, false, 100, false, true), (S, false, 150, false, true), (S, true, 190, true, true), (Win, true, 250, true, false)));
+    public void Win_S_opens_search_once_and_hides_S() => Assert.Equal(("Search", "53+ 53+ 53-"), Play((Win, false, 0), (S, false, 60), (S, false, 560), (S, true, 600), (Win, true, 700)));
+
+    [Fact]
+    public void S_released_after_Win_is_hidden_too() => Assert.Equal(("Search", "53+ 53+ 53-"), Play((Win, false, 0), (S, false, 60), (Win, true, 100), (S, false, 560), (S, true, 600)));
+
+    [Fact]
+    public void S_still_held_after_a_combination_nobody_heard_is_not_typed()
+    {
+        var tap = new WinTap();
+        tap.HideS(1000);
+        Assert.Equal((WinWish.None, true), tap.TakeS(isUp: false, 1400, isWinDown: false, hasOthers: false));
+        Assert.Equal((WinWish.None, true), tap.TakeS(isUp: true, 1430, isWinDown: false, hasOthers: false));
+        Assert.Equal((WinWish.None, false), tap.TakeS(isUp: false, 1600, isWinDown: false, hasOthers: false)); // а это уже обычная буква
+    }
+
+    [Fact]
+    public void Plain_S_and_Win_Shift_S_pass() => Assert.Equal(("", ""), Play((S, false, 0), (S, true, 40), (Win, false, 100), (Shift, false, 120), (S, false, 150), (S, true, 190), (Shift, true, 200), (Win, true, 250)));
 
     [Fact]
     public void Lost_release_does_not_spoil_the_next_press()
     {
-        Assert.Equal(("Start", ""), Play((Win, false, 0, false, false), (L, false, 50, false, false), (Win, false, 60000, true, false), (Win, true, 60080, true, false)));
-        Assert.Equal(("Search", "53+"), Play((Win, false, 0, false, false), (S, false, 60, false, false), (Win, true, 90, true, false), (S, false, 9000, false, false), (S, true, 9050, true, false))); // обычная «s» через девять секунд
+        Assert.Equal(("Start", ""), Play((Win, false, 0), (L, false, 50), (Win, false, 60000), (Win, true, 60080)));
+        Assert.Equal(("Search", "53+"), Play((Win, false, 0), (S, false, 60), (Win, true, 90), (S, false, 9000), (S, true, 9050))); // обычная «s» через девять секунд
     }
 
     [Fact]
-    public void Clock_may_start_over() => Assert.Equal(("Start", ""), Play((Win, false, uint.MaxValue - 20, false, false), (Win, true, 60, true, false)));
+    public void Clock_may_start_over() => Assert.Equal(("Search", "53+ 53-"), Play((Win, false, uint.MaxValue - 40), (S, false, uint.MaxValue - 20), (S, true, 60), (Win, true, 90)));
 }
 
 public class PinnedByFileTests

@@ -438,6 +438,7 @@ sealed unsafe class SystemTaskbar : IDisposable
         }
         // Проводник мог зависнуть, а мог и перезапускаться: его ждут до минуты. Но если остров как раз ставят или удаляют, то не дольше полсекунды: пока сторож работает, файл программы не заменить.
         for (double start = Clock.Now, passed = 0; !Release(owner) && passed < (Setup.SetupApp.IsRunning ? 0.5 : 60); passed = Clock.Now - start) Thread.Sleep(passed < 0.5 ? 15 : 250);
+        WindowsMenus.Restore();
     }
 
     /// <summary>Остров удаляют: если он не успел вернуть панель, например вместе с компьютером, позже сделать этого будет некому.</summary>

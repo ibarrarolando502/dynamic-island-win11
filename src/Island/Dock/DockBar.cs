@@ -57,6 +57,9 @@ sealed class DockBar : IDockCarrier, IDisposable
     bool _isInCard, _isInBar; // где нажали кнопку мыши: отпускание относится туда же
     MouseButton _button; // какую: под пальцем сжимается только нажатое левой
     double _openAt = Never, _closeAt = Never, _answerAt = Never, _waitUntil;
+    /// <summary>Открытый «Пуск» закрылся, потому что вместо него открылось меню самой Windows. Если за столько секунд попросят свой, его хотели закрыть, а не открыть.</summary>
+    const double OustedTime = 0.5;
+    (bool IsStart, double At) _ousted = (false, double.NegativeInfinity);
     readonly IBrightnessService _brightness; // того экрана, на котором стоит панель
     double _askBrightnessAt = Clock.Now + FirstBrightnessDelay, _brightnessAskedAt = double.NegativeInfinity;
 
@@ -442,6 +445,7 @@ sealed class DockBar : IDockCarrier, IDisposable
     {
         if (!_isPinned) return;
         _isPinned = false;
+        if (_popup.Card is SearchCard card && WindowsMenus.IsMenu(PInvoke.GetForegroundWindow())) _ousted = (card.IsStart, Clock.Now);
         if (_model.IsCalled && !ShowsTray) _model.Dismiss();
         if (_pointer is not { } point || !IsOverCard(point)) _closeAt = Clock.Now;
         _host.Refresh();
@@ -511,7 +515,8 @@ sealed class DockBar : IDockCarrier, IDisposable
     /// <summary>Просят клавишей: открытое ею же и закрывается, а другую карточку «Пуск» или поиск сменяет.</summary>
     public void Toggle(bool isStart)
     {
-        bool isSame = _popup.Card is SearchCard card && card.IsStart == isStart;
+        bool isSame = _popup.Card is SearchCard card && card.IsStart == isStart || _ousted.IsStart == isStart && Clock.Now - _ousted.At < OustedTime;
+        _ousted.At = double.NegativeInfinity;
         Close(Clock.Now);
         if (!isSame)
         {
